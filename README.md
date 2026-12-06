@@ -11,7 +11,7 @@
 
 ## 로컬 실행
 
-Rancher Desktop을 실행한 뒤 백엔드 프로젝트 루트에서 MySQL과 Redis를 시작합니다. Compose가 MySQL 데이터베이스와 접속 계정을 준비하고, 앱이 시작되면 Flyway가 회원 테이블을 준비합니다.
+Rancher Desktop을 실행한 뒤 백엔드 프로젝트 루트에서 MySQL과 Redis를 시작합니다. MySQL 데이터 볼륨이 비어 있으면 Compose가 `amenmoa` 스키마와 접속 계정을 만듭니다. 앱이 시작되면 Flyway가 회원 테이블과 로그인 이력 테이블을 준비합니다.
 
 ```sh
 docker --context rancher-desktop compose up -d mysql redis
@@ -37,7 +37,26 @@ PORT=8080
 
 스테이징은 `staging`, 운영은 `prod`로 지정합니다. 세 환경의 DB와 Redis 주소 및 JWT 서명 키는 각 배포 환경에 주입합니다. 실제 비밀번호와 키는 Git 밖에 보관합니다. `.env` 파일은 Spring Boot가 자동으로 읽지 않습니다.
 
-개발은 애플리케이션 DEBUG 로그, 스테이징과 운영은 INFO 로그를 사용합니다. 앱이 시작되면 Flyway가 마이그레이션을 적용하고 JPA가 스키마를 검증합니다. MySQL·Redis Testcontainers 기반 통합 테스트를 실행하려면 Docker가 필요합니다.
+개발은 애플리케이션 DEBUG 로그, 스테이징과 운영은 INFO 로그를 사용합니다. MySQL·Redis Testcontainers 기반 통합 테스트를 실행하려면 Docker가 필요합니다.
+
+## DB 스키마와 테이블 준비
+
+MySQL에서 스키마와 데이터베이스는 같은 단위입니다. 로컬 Compose와 GitOps 개발 환경은 빈 데이터 볼륨을 처음 시작할 때 `amenmoa`를 생성합니다. 외부 MySQL 8.4 서버를 사용할 때는 백엔드 프로젝트 루트에서 DB 관리자 계정으로 스키마를 먼저 만듭니다.
+
+```sh
+mysql --host=db-host --port=3306 --user=db-admin --password < scripts/db/create_database.sql
+```
+
+`DB_URL`이 `amenmoa`를 가리키게 설정합니다. 같은 계정으로 앱을 실행하고 현재 마이그레이션을 적용하려면 `DB_USERNAME` 계정에 `amenmoa.*` 범위의 `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `DROP`, `INDEX`, `REFERENCES` 권한을 부여합니다. 스키마 생성 SQL은 기존 데이터가 있는 서버에서도 다시 실행할 수 있습니다.
+
+앱이 시작되면 Flyway가 [버전별 SQL](src/main/resources/db/migration/)을 적용하고 JPA가 매핑된 테이블을 검증합니다. 새 DB에는 V1부터, 기존 DB에는 아직 적용하지 않은 버전부터 적용합니다. 테이블 추가나 변경은 다음 버전의 `V번호__설명.sql` 파일로 작성하고, 이미 적용한 SQL 파일은 그대로 둡니다.
+
+앱을 시작한 뒤 MySQL에 `amenmoa`를 선택해 연결하고 아래 쿼리로 테이블과 적용 이력을 확인합니다.
+
+```sql
+SHOW TABLES;
+SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;
+```
 
 ## API 명세
 

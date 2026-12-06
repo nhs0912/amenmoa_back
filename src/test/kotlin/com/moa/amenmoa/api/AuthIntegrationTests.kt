@@ -21,6 +21,7 @@ import java.net.http.HttpResponse
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 @Testcontainers(disabledWithoutDocker = true)
@@ -75,6 +76,8 @@ class AuthIntegrationTests {
 		assertEquals("INVALID_REQUEST", missingPassword.path("code").stringValue())
 		val wrongPassword = request("POST", "/auth/login", 401, mapOf("email" to email, "password" to "wrong-password-2026")).json()
 		assertEquals("INVALID_CREDENTIALS", wrongPassword.path("code").stringValue())
+		val unknownAccount = request("POST", "/auth/login", 401, mapOf("email" to "missing@example.com", "password" to password)).json()
+		assertEquals("INVALID_CREDENTIALS", unknownAccount.path("code").stringValue())
 		val loginResponse = request("POST", "/auth/login", 200, mapOf("email" to email, "password" to password))
 		assertEquals("no-store", loginResponse.headers().firstValue("Cache-Control").orElseThrow())
 		val login = loginResponse.json()
@@ -98,6 +101,15 @@ class AuthIntegrationTests {
 		assertEquals("INVALID_REFRESH_TOKEN", reusedToken.path("code").stringValue())
 		request("POST", "/auth/logout", 204, token = nextAccessToken)
 		request("POST", "/auth/refresh", 401, mapOf("refreshToken" to nextRefreshToken))
+
+		val accountId = created.path("id").longValue()
+		val history = jdbc.query(
+			"SELECT account_id, outcome, occurred_at FROM auth_login_history ORDER BY id",
+		) { row, _ ->
+			assertNotNull(row.getTimestamp("occurred_at"))
+			row.getObject("account_id", Long::class.javaObjectType) to row.getString("outcome")
+		}
+		assertEquals(listOf(accountId to "FAILURE", null to "FAILURE", accountId to "SUCCESS"), history)
 	}
 
 	private fun isAvailable(field: String, value: String): Boolean =

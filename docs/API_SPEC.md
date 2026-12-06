@@ -372,6 +372,7 @@ P1 예약은 개인 단발 예약이다. 반복·그룹 초대·알림 발송 �
 | 테이블 | 핵심 제약 |
 | --- | --- |
 | accounts (구현) | 숫자 id PK, email UNIQUE, nickname, nickname_key UNIQUE, password_hash, created_at |
+| auth_login_history (구현) | 숫자 id PK, nullable account_id FK, outcome, occurred_at, 계정별·기간별 조회 인덱스 |
 | user_settings | user_id PK/FK, text_scale, meeting_reminders_enabled, time_zone |
 | prayer_topics | id PK, user_id FK, title/content, timestamps, (user_id, created_at, id) 인덱스 |
 | prayer_records | 내부 PK 또는 복합 PK, UNIQUE(user_id, client_record_id), topic_id FK nullable, title 스냅샷, 날짜·초·source·kind·시간대·메모·타임스탬프·삭제 표시 |

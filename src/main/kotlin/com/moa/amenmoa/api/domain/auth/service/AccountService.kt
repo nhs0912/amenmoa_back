@@ -1,7 +1,10 @@
 package com.moa.amenmoa.api.domain.auth.service
 
+import com.moa.amenmoa.api.domain.auth.dto.response.TokenResponse
 import com.moa.amenmoa.api.domain.auth.exception.AccountException
 import com.moa.amenmoa.api.domain.auth.exception.AccountFailure
+import com.moa.amenmoa.api.domain.auth.repository.LoginHistoryRepository
+import com.moa.amenmoa.api.domain.auth.repository.LoginOutcome
 import com.moa.amenmoa.api.domain.user.entity.Account
 import com.moa.amenmoa.api.domain.user.repository.AccountRepository
 import jakarta.validation.Validator
@@ -10,6 +13,7 @@ import org.hibernate.exception.ConstraintViolationException
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 import java.text.Normalizer
 import java.util.Locale
@@ -19,6 +23,8 @@ class AccountService(
     private val accounts: AccountRepository,
     private val passwordEncoder: PasswordEncoder,
     private val validator: Validator,
+    private val tokens: AuthTokens,
+    private val loginHistory: LoginHistoryRepository,
 ) {
     // 존재하지 않는 계정도 BCrypt 비교를 한 번 수행해서 응답 시간 차이를 줄인다.
     private val unknownAccountHash = encodePassword("unused-account-password")
@@ -67,22 +73,32 @@ class AccountService(
         }
     }
 
-    fun authenticate(email: String, password: String): Account {
+    // 이력 INSERT는 자동 커밋되어 인증 실패 응답을 반환할 때도 유지된다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun login(email: String, password: String): TokenResponse {
         val normalizedEmail = try {
             normalizeEmail(email)
         } catch (_: AccountException) {
-            throw AccountException(AccountFailure.INVALID_CREDENTIALS)
+            rejectLogin()
         }
-        if (!hasValidPasswordLength(password)) throw AccountException(AccountFailure.INVALID_CREDENTIALS)
+        if (!hasValidPasswordLength(password)) rejectLogin()
 
         val account = accounts.findByEmail(normalizedEmail)
         val matches = passwordEncoder.matches(password, account?.passwordHash ?: unknownAccountHash)
-        if (!matches || account == null) throw AccountException(AccountFailure.INVALID_CREDENTIALS)
-        return account
+        if (!matches || account == null) rejectLogin(account?.id)
+
+        val response = tokens.start(account.id)
+        loginHistory.record(account.id, LoginOutcome.SUCCESS)
+        return response
     }
 
     fun findById(id: Long): Account =
         accounts.findById(id).orElseThrow { AccountException(AccountFailure.INVALID_CREDENTIALS) }
+
+    private fun rejectLogin(accountId: Long? = null): Nothing {
+        loginHistory.record(accountId, LoginOutcome.FAILURE)
+        throw AccountException(AccountFailure.INVALID_CREDENTIALS)
+    }
 
     private fun normalizeEmail(input: String): String {
         if (input.length > 512) throw AccountException(AccountFailure.INVALID_EMAIL)

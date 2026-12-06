@@ -16,7 +16,7 @@ IntelliJ로 실행한다면 **Active profiles**에 `local`을 입력하고, **En
 
 로컬 Redis 주소는 기본적으로 `redis://127.0.0.1:6379`이며 `AUTH_REDIS_URL`로 바꿀 수 있습니다. `dev`, `staging`, `prod`에서는 `AUTH_REDIS_URL`을 지정합니다.
 
-Flyway는 기존 V1 마이그레이션을 유지합니다. V2가 `auth_sample_users`를 `accounts`로 바꾸고 그 안의 회원 행을 보존합니다. 로컬 MySQL 접속 계정과 DB는 Compose가 처음 초기화할 때 준비합니다. 이전 학습용 인증 토큰은 다시 사용할 수 없으므로 전환 후 새 API에서 로그인합니다.
+Flyway V2는 `auth_sample_users`를 `accounts`로 바꾸고 기존 회원 행을 보존합니다. V3은 `auth_login_history`를 생성합니다. 이전 학습용 인증 토큰은 다시 사용할 수 없으므로 전환 후 새 API에서 로그인합니다. [DB 스키마와 테이블 준비](../README.md#db-스키마와-테이블-준비)
 
 ## API 호출 순서
 
@@ -51,6 +51,12 @@ curl -i http://localhost:8080/api/v1/auth/signup \
 - 닉네임은 앞뒤 공백을 없애고 Unicode NFC로 정규화합니다. 길이는 화면상 문자 단위로 2~20자이며 비교할 때 대소문자를 구분하지 않습니다.
 - 비밀번호는 12자 이상(Unicode 코드 포인트 기준), UTF-8 72바이트 이하이고 공백만 입력할 수 없습니다. MySQL에는 BCrypt 해시가 저장됩니다.
 
+## 로그인 이력
+
+`POST /api/v1/auth/login`에서 세션을 발급하면 `SUCCESS`, 입력한 자격 증명을 거절하면 `FAILURE`를 저장합니다. 이력은 계정 ID, 결과, 발생 시각으로 제한합니다. 계정을 확인하기 전에 거절했거나 계정을 찾지 못한 경우 `account_id`는 `NULL`입니다. 계정이 삭제되면 남은 이력의 `account_id`도 `NULL`이 됩니다.
+
+이력 저장에 실패하면 서버에 경고를 남기고 원래 로그인 응답을 반환합니다. 앱에서 발생한 로그인은 Flutter가 Spring Boot 인증으로 전환한 뒤부터 이 테이블에 기록됩니다.
+
 ## 코드를 읽는 순서
 
 1. `domain.auth.controller`에서 HTTP 요청을 받고 서비스를 호출합니다. `dto.request`는 요청 필드를 받고 `dto.response`는 공개할 필드만 담습니다. [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/controller/AuthController.kt), [SignupRequest.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/request/SignupRequest.kt), [AccountResponse.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/response/AccountResponse.kt)
@@ -65,7 +71,7 @@ curl -i http://localhost:8080/api/v1/auth/signup \
 - 의존성은 주 생성자의 `private val`로 주입합니다. 지역 변수도 재할당이 필요할 때만 `var`를 사용합니다. [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/controller/AuthController.kt)
 - 값이 없을 수 있으면 반환 타입에 `?`를 붙입니다. `findByEmail`은 `Account?`를 반환합니다. `?.`로 값이 있을 때만 접근하고, 값이 필수인 경로는 `?: throw`로 실패를 처리합니다. [AccountRepository.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/repository/AccountRepository.kt), [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/controller/AuthController.kt)
 - Bean Validation이 필드를 검사하도록 Kotlin의 `@field:Email`을 사용합니다. 비밀번호나 토큰을 담는 DTO는 자동 생성된 `toString()`에 원문이 포함되지 않도록 일반 `class`로 선언합니다. [AccountService.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/service/AccountService.kt), [LoginRequest.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/request/LoginRequest.kt), [TokenResponse.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/response/TokenResponse.kt)
-- JPA 엔티티는 일반 `class`로 선언하고 DB에서 생성하는 ID의 변경 범위를 제한합니다. 스키마 변경이 필요하면 적용된 Flyway 파일을 보존하고 다음 버전의 파일을 추가합니다. 현재는 V1·V2가 있고 다음 버전은 V3입니다. Hibernate의 `ddl-auto: validate`는 매핑과 스키마가 일치하는지 시작 시 확인합니다. [Account.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/entity/Account.kt), [Flyway 마이그레이션](../src/main/resources/db/migration/), [application.yaml](../src/main/resources/application.yaml)
+- JPA 엔티티는 일반 `class`로 선언하고 DB에서 생성하는 ID의 변경 범위를 제한합니다. 스키마 변경이 필요하면 적용된 Flyway 파일을 보존하고 다음 버전의 파일을 추가합니다. Hibernate의 `ddl-auto: validate`는 매핑과 스키마가 일치하는지 시작 시 확인합니다. [Account.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/entity/Account.kt), [Flyway 마이그레이션](../src/main/resources/db/migration/), [application.yaml](../src/main/resources/application.yaml)
 
 ## 공개 서비스 전환 전 남은 작업
 

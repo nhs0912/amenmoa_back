@@ -44,10 +44,8 @@ class AuthController(private val accounts: AccountService, private val tokens: A
         accounts.register(request.email, request.nickname, request.password).toResponse()
 
     @PostMapping("$AUTH_PATH/login")
-    fun login(@RequestBody request: LoginRequest): ResponseEntity<TokenResponse> {
-        val account = accounts.authenticate(request.email, request.password)
-        return tokenResponse(tokens.start(account.id))
-    }
+    fun login(@RequestBody request: LoginRequest): ResponseEntity<TokenResponse> =
+        tokenResponse(accounts.login(request.email, request.password))
 
     @PostMapping("$AUTH_PATH/refresh")
     fun refresh(@RequestBody request: RefreshRequest): ResponseEntity<TokenResponse> =
