@@ -1,7 +1,9 @@
-package com.moa.amenmoa.api.auth
+package com.moa.amenmoa.api.domain.auth.exception
 
-import org.springframework.data.redis.RedisConnectionFailureException
+import com.moa.amenmoa.api.domain.auth.controller.AuthController
+import com.moa.amenmoa.api.global.response.ErrorResponse
 import org.springframework.dao.QueryTimeoutException
+import org.springframework.data.redis.RedisConnectionFailureException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -11,7 +13,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 @RestControllerAdvice(assignableTypes = [AuthController::class])
 class AuthExceptionHandler {
     @ExceptionHandler(AccountException::class)
-    fun accountError(exception: AccountException): ResponseEntity<AuthError> {
+    fun accountError(exception: AccountException): ResponseEntity<ErrorResponse> {
         val status = when (exception.failure) {
             AccountFailure.INVALID_EMAIL, AccountFailure.INVALID_NICKNAME, AccountFailure.INVALID_PASSWORD ->
                 HttpStatus.BAD_REQUEST
@@ -22,19 +24,17 @@ class AuthExceptionHandler {
     }
 
     @ExceptionHandler(InvalidRefreshTokenException::class)
-    fun invalidRefreshToken(): ResponseEntity<AuthError> =
+    fun invalidRefreshToken(): ResponseEntity<ErrorResponse> =
         error(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN")
 
     @ExceptionHandler(HttpMessageNotReadableException::class)
-    fun invalidRequest(): ResponseEntity<AuthError> =
+    fun invalidRequest(): ResponseEntity<ErrorResponse> =
         error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST")
 
     @ExceptionHandler(RedisConnectionFailureException::class, QueryTimeoutException::class)
-    fun temporarilyUnavailable(): ResponseEntity<AuthError> =
+    fun temporarilyUnavailable(): ResponseEntity<ErrorResponse> =
         error(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_TEMPORARILY_UNAVAILABLE")
 
-    private fun error(status: HttpStatus, code: String): ResponseEntity<AuthError> =
-        ResponseEntity.status(status).body(AuthError(code))
+    private fun error(status: HttpStatus, code: String): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(status).body(ErrorResponse(code))
 }
-
-data class AuthError(val code: String)

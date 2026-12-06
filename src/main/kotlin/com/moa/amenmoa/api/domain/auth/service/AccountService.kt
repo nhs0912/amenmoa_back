@@ -1,5 +1,9 @@
-package com.moa.amenmoa.api.auth
+package com.moa.amenmoa.api.domain.auth.service
 
+import com.moa.amenmoa.api.domain.auth.exception.AccountException
+import com.moa.amenmoa.api.domain.auth.exception.AccountFailure
+import com.moa.amenmoa.api.domain.user.entity.Account
+import com.moa.amenmoa.api.domain.user.repository.AccountRepository
 import jakarta.validation.Validator
 import jakarta.validation.constraints.Email
 import org.hibernate.exception.ConstraintViolationException
@@ -9,17 +13,6 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.text.Normalizer
 import java.util.Locale
-
-enum class AccountFailure {
-    INVALID_EMAIL,
-    INVALID_NICKNAME,
-    INVALID_PASSWORD,
-    EMAIL_TAKEN,
-    NICKNAME_TAKEN,
-    INVALID_CREDENTIALS,
-}
-
-class AccountException(val failure: AccountFailure) : RuntimeException(failure.name)
 
 @Service
 class AccountService(

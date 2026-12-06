@@ -1,0 +1,7 @@
+package com.moa.amenmoa.api.domain.auth.dto.response
+
+data class AccountResponse(
+    val id: Long,
+    val email: String,
+    val nickname: String,
+)

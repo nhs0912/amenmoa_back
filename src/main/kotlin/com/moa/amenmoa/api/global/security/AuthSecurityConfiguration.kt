@@ -1,4 +1,4 @@
-package com.moa.amenmoa.api.auth
+package com.moa.amenmoa.api.global.security
 
 import jakarta.servlet.DispatcherType
 import javax.crypto.SecretKey
@@ -67,13 +67,13 @@ class AuthSecurityConfiguration {
             .authorizeHttpRequests {
                 it.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                     .requestMatchers(
-                    HttpMethod.POST,
-                    "$AUTH_PATH/email-availability",
-                    NICKNAME_AVAILABILITY_PATH,
-                    "$AUTH_PATH/signup",
-                    "$AUTH_PATH/login",
-                    "$AUTH_PATH/refresh",
-                ).permitAll()
+                        HttpMethod.POST,
+                        "$AUTH_PATH/email-availability",
+                        NICKNAME_AVAILABILITY_PATH,
+                        "$AUTH_PATH/signup",
+                        "$AUTH_PATH/login",
+                        "$AUTH_PATH/refresh",
+                    ).permitAll()
                     .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                     .requestMatchers("/api/v1/**").authenticated()
                     .anyRequest().denyAll()

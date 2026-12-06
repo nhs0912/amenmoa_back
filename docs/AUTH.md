@@ -53,12 +53,19 @@ curl -i http://localhost:8080/api/v1/auth/signup \
 
 ## 코드를 읽는 순서
 
-1. [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/auth/AuthController.kt)에서 요청을 받고, 응답에 필요한 값만 DTO로 반환합니다.
-2. [AccountService.kt](../src/main/kotlin/com/moa/amenmoa/api/auth/AccountService.kt)에서 입력 검증·정규화·중복 검사·비밀번호 비교를 처리하고, [AccountRepository.kt](../src/main/kotlin/com/moa/amenmoa/api/auth/AccountRepository.kt)를 통해 MySQL을 사용합니다.
-3. [AuthTokens.kt](../src/main/kotlin/com/moa/amenmoa/api/auth/AuthTokens.kt)는 15분짜리 access JWT를 서명합니다. 최대 7일간 유효한 refresh token을 무작위로 생성하고, Redis에 사용자 ID와 토큰 해시를 저장합니다. 갱신할 때마다 refresh token이 바뀌므로 클라이언트는 새 토큰 쌍을 함께 저장해야 합니다. 동일한 refresh token을 동시에 보내면 한 요청만 성공합니다.
-4. [AuthSecurityConfiguration.kt](../src/main/kotlin/com/moa/amenmoa/api/auth/AuthSecurityConfiguration.kt)에서 JWT의 서명·만료·발급자·대상을 검증합니다. 로그아웃하면 Redis 세션을 지워 갱신을 막습니다. 이미 발급된 access JWT는 만료까지 사용할 수 있습니다.
+1. `domain.auth.controller`에서 HTTP 요청을 받고 서비스를 호출합니다. `dto.request`는 요청 필드를 받고 `dto.response`는 공개할 필드만 담습니다. [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/controller/AuthController.kt), [SignupRequest.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/request/SignupRequest.kt), [AccountResponse.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/response/AccountResponse.kt)
+2. `domain.auth.service`에서 가입 입력 검증과 정규화, 중복 확인, 비밀번호 비교를 처리합니다. `domain.user`의 JPA 엔티티와 저장소는 MySQL의 `accounts` 테이블에 연결됩니다. [AccountService.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/service/AccountService.kt), [Account.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/entity/Account.kt), [AccountRepository.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/repository/AccountRepository.kt)
+3. `AuthTokens`는 15분짜리 access JWT를 서명하고, 최대 7일간 유효한 refresh token의 해시와 회원 ID를 Redis에 저장합니다. 같은 refresh token으로 동시에 갱신하면 한 요청만 성공합니다. 클라이언트는 새 토큰 쌍을 함께 저장해야 합니다. 로그아웃은 Redis 세션을 지워 갱신을 막으며, 이미 발급된 access JWT는 만료까지 유효합니다. [AuthTokens.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/service/AuthTokens.kt)
+4. `global.security`에서 공개 경로와 JWT 검증 규칙을 설정합니다. 인증 예외 처리기는 서비스 예외를 HTTP 상태와 오류 코드로 매핑합니다. [AuthSecurityConfiguration.kt](../src/main/kotlin/com/moa/amenmoa/api/global/security/AuthSecurityConfiguration.kt), [AuthExceptionHandler.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/exception/AuthExceptionHandler.kt), [ErrorResponse.kt](../src/main/kotlin/com/moa/amenmoa/api/global/response/ErrorResponse.kt)
 
-통합 테스트는 별도의 MySQL·Redis 컨테이너로 가입부터 로그아웃까지 확인합니다.
+통합 테스트는 별도의 MySQL·Redis 컨테이너로 가입부터 로그아웃까지 확인합니다. [AuthIntegrationTests.kt](../src/test/kotlin/com/moa/amenmoa/api/AuthIntegrationTests.kt)
+
+## Java 개발자를 위한 Kotlin 작성 규칙
+
+- 의존성은 주 생성자의 `private val`로 주입합니다. 지역 변수도 재할당이 필요할 때만 `var`를 사용합니다. [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/controller/AuthController.kt)
+- 값이 없을 수 있으면 반환 타입에 `?`를 붙입니다. `findByEmail`은 `Account?`를 반환합니다. `?.`로 값이 있을 때만 접근하고, 값이 필수인 경로는 `?: throw`로 실패를 처리합니다. [AccountRepository.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/repository/AccountRepository.kt), [AuthController.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/controller/AuthController.kt)
+- Bean Validation이 필드를 검사하도록 Kotlin의 `@field:Email`을 사용합니다. 비밀번호나 토큰을 담는 DTO는 자동 생성된 `toString()`에 원문이 포함되지 않도록 일반 `class`로 선언합니다. [AccountService.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/service/AccountService.kt), [LoginRequest.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/request/LoginRequest.kt), [TokenResponse.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/response/TokenResponse.kt)
+- JPA 엔티티는 일반 `class`로 선언하고 DB에서 생성하는 ID의 변경 범위를 제한합니다. 스키마 변경이 필요하면 적용된 Flyway 파일을 보존하고 다음 버전의 파일을 추가합니다. 현재는 V1·V2가 있고 다음 버전은 V3입니다. Hibernate의 `ddl-auto: validate`는 매핑과 스키마가 일치하는지 시작 시 확인합니다. [Account.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/entity/Account.kt), [Flyway 마이그레이션](../src/main/resources/db/migration/), [application.yaml](../src/main/resources/application.yaml)
 
 ## 공개 서비스 전환 전 남은 작업
 

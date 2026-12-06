@@ -1,5 +1,21 @@
-package com.moa.amenmoa.api.auth
+package com.moa.amenmoa.api.domain.auth.controller
 
+import com.moa.amenmoa.api.domain.auth.dto.request.EmailRequest
+import com.moa.amenmoa.api.domain.auth.dto.request.LoginRequest
+import com.moa.amenmoa.api.domain.auth.dto.request.NicknameRequest
+import com.moa.amenmoa.api.domain.auth.dto.request.RefreshRequest
+import com.moa.amenmoa.api.domain.auth.dto.request.SignupRequest
+import com.moa.amenmoa.api.domain.auth.dto.response.AccountResponse
+import com.moa.amenmoa.api.domain.auth.dto.response.AvailabilityResponse
+import com.moa.amenmoa.api.domain.auth.dto.response.TokenResponse
+import com.moa.amenmoa.api.domain.auth.exception.AccountException
+import com.moa.amenmoa.api.domain.auth.exception.AccountFailure
+import com.moa.amenmoa.api.domain.auth.service.AccountService
+import com.moa.amenmoa.api.domain.auth.service.AuthTokens
+import com.moa.amenmoa.api.domain.user.entity.Account
+import com.moa.amenmoa.api.global.security.AUTH_PATH
+import com.moa.amenmoa.api.global.security.CURRENT_ACCOUNT_PATH
+import com.moa.amenmoa.api.global.security.NICKNAME_AVAILABILITY_PATH
 import java.util.UUID
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
@@ -52,17 +68,9 @@ class AuthController(private val accounts: AccountService, private val tokens: A
         return accounts.findById(userId).toResponse()
     }
 
-    // 응답 DTO를 따로 두면 엔티티에 새 필드를 추가해도 비밀번호 해시가 JSON에 섞이지 않습니다.
-    private fun Account.toResponse() = AccountResponse(id, email, nickname)
+    // Account의 확장 함수로 응답에 공개할 필드를 명시한다.
+    private fun Account.toResponse() = AccountResponse(id = id, email = email, nickname = nickname)
 
     private fun tokenResponse(body: TokenResponse): ResponseEntity<TokenResponse> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body)
 }
-
-class EmailRequest(val email: String)
-class NicknameRequest(val nickname: String)
-class SignupRequest(val email: String, val nickname: String, val password: String)
-class LoginRequest(val email: String, val password: String)
-class RefreshRequest(val refreshToken: String)
-data class AvailabilityResponse(val available: Boolean)
-data class AccountResponse(val id: Long, val email: String, val nickname: String)

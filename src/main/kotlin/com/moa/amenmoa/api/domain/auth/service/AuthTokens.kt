@@ -1,5 +1,8 @@
-package com.moa.amenmoa.api.auth
+package com.moa.amenmoa.api.domain.auth.service
 
+import com.moa.amenmoa.api.domain.auth.dto.response.TokenResponse
+import com.moa.amenmoa.api.domain.auth.exception.InvalidRefreshTokenException
+import com.moa.amenmoa.api.global.security.AuthProperties
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Duration
@@ -14,13 +17,6 @@ import org.springframework.security.oauth2.jwt.JwtClaimsSet
 import org.springframework.security.oauth2.jwt.JwtEncoder
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters
 import org.springframework.stereotype.Service
-
-// 토큰이 들어 있는 응답은 객체를 로그에 찍어도 원문이 나오지 않도록 data class를 사용하지 않습니다.
-class TokenResponse(val accessToken: String, val refreshToken: String, val expiresIn: Long) {
-    val tokenType = "Bearer"
-}
-
-class InvalidRefreshTokenException : RuntimeException()
 
 @Service
 class AuthTokens(

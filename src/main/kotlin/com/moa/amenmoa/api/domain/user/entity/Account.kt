@@ -1,4 +1,4 @@
-package com.moa.amenmoa.api.auth
+package com.moa.amenmoa.api.domain.user.entity
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import jakarta.persistence.Column
@@ -22,7 +22,7 @@ class Account(
     @Column(name = "nickname_key", nullable = false, length = 255)
     val nicknameKey: String,
 
-    // 응답 DTO를 사용하는 게 기본이고, 실수로 엔티티를 직렬화해도 해시는 숨긴다.
+    // @get:은 Jackson이 참조하는 getter에 애너테이션을 적용한다.
     @get:JsonIgnore
     @Column(name = "password_hash", nullable = false, length = 60)
     val passwordHash: String,
@@ -33,5 +33,6 @@ class Account(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long = 0
+        // JPA가 생성한 ID를 사용하고 외부 코드에서는 읽기만 허용한다.
         protected set
 }
