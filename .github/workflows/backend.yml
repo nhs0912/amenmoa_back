@@ -1,0 +1,56 @@
+name: Backend checks and dev deployment
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Test and build Spring Boot JAR
+        run: ./gradlew --no-daemon test bootJar
+
+      - name: Stage backend JAR
+        if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        run: |
+          boot_jar=$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar')
+          test -f "$boot_jar"
+          cp "$boot_jar" "$RUNNER_TEMP/app.jar"
+
+      - name: Upload backend JAR
+        if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@v4
+        with:
+          name: amenmoa-image
+          path: ${{ runner.temp }}/app.jar
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy-dev:
+    if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: check
+    uses: nhs0912/moa-gitops/.github/workflows/publish-amenmoa-dev.yml@main
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      MOA_GITOPS_SSH_KEY: ${{ secrets.MOA_GITOPS_SSH_KEY }}
