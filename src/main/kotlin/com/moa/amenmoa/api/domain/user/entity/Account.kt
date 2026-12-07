@@ -13,19 +13,22 @@ import java.time.Instant
 @Entity
 @Table(name = "accounts")
 class Account(
-    @Column(nullable = false, length = 254)
-    val email: String,
+    @Column(length = 254)
+    val email: String?,
 
     @Column(nullable = false, length = 255)
     val nickname: String,
 
-    @Column(name = "nickname_key", nullable = false, length = 255)
-    val nicknameKey: String,
+    @Column(name = "nickname_key", length = 255)
+    val nicknameKey: String?,
 
     // @get:은 Jackson이 참조하는 getter에 애너테이션을 적용한다.
     @get:JsonIgnore
-    @Column(name = "password_hash", nullable = false, length = 60)
-    val passwordHash: String,
+    @Column(name = "password_hash", length = 60)
+    val passwordHash: String?,
+
+    @Column(name = "supabase_user_id", length = 36)
+    val supabaseUserId: String? = null,
 
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant = Instant.now(),

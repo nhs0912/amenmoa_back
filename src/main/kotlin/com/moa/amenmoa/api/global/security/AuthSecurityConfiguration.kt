@@ -3,6 +3,7 @@ package com.moa.amenmoa.api.global.security
 import jakarta.servlet.DispatcherType
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
@@ -26,6 +27,11 @@ internal const val AUTH_PATH = "/api/v1/auth"
 internal const val NICKNAME_AVAILABILITY_PATH = "/api/v1/users/nickname-availability"
 internal const val CURRENT_ACCOUNT_PATH = "/api/v1/me"
 
+internal enum class AuthMode { SUPABASE, SPRING }
+
+@ConfigurationProperties("amenmoa.auth")
+internal class AuthModeProperties(val mode: AuthMode = AuthMode.SUPABASE)
+
 @ConfigurationProperties("amenmoa.auth")
 class AuthProperties(val issuer: String, val audience: String, secret: String) {
     internal val signingKey: SecretKey
@@ -39,10 +45,8 @@ class AuthProperties(val issuer: String, val audience: String, secret: String) {
 
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(AuthProperties::class)
-class AuthSecurityConfiguration {
-    @Bean
-    fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
-
+@ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "spring")
+class SpringAuthSecurityConfiguration {
     @Bean
     fun authJwtEncoder(properties: AuthProperties): JwtEncoder =
         NimbusJwtEncoder.withSecretKey(properties.signingKey).algorithm(MacAlgorithm.HS256).build()
@@ -57,16 +61,24 @@ class AuthSecurityConfiguration {
                 ),
             )
         }
+}
+
+@Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(AuthModeProperties::class)
+internal class AuthSecurityConfiguration {
+    @Bean
+    fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
 
     @Bean
-    fun apiSecurity(http: HttpSecurity, decoder: JwtDecoder): SecurityFilterChain =
+    fun apiSecurity(http: HttpSecurity, decoder: JwtDecoder, auth: AuthModeProperties): SecurityFilterChain =
         http
             // 쿠키를 사용하지 않는 API이므로 보호 경로는 Authorization 헤더의 Bearer 토큰으로 인증합니다.
             .csrf { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
-            .authorizeHttpRequests {
-                it.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                    .requestMatchers(
+            .authorizeHttpRequests { requests ->
+                requests.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                if (auth.mode == AuthMode.SPRING) {
+                    requests.requestMatchers(
                         HttpMethod.POST,
                         "$AUTH_PATH/email-availability",
                         NICKNAME_AVAILABILITY_PATH,
@@ -74,7 +86,10 @@ class AuthSecurityConfiguration {
                         "$AUTH_PATH/login",
                         "$AUTH_PATH/refresh",
                     ).permitAll()
-                    .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                } else {
+                    requests.requestMatchers("$AUTH_PATH/**", NICKNAME_AVAILABILITY_PATH).denyAll()
+                }
+                requests.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                     .requestMatchers("/api/v1/**").authenticated()
                     .anyRequest().denyAll()
             }

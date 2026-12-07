@@ -28,7 +28,10 @@ import kotlin.test.assertTrue
 @ActiveProfiles("local")
 @SpringBootTest(
 	webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-	properties = ["amenmoa.auth.secret=integration-test-secret-32-bytes-or-longer"],
+	properties = [
+		"amenmoa.auth.mode=spring",
+		"amenmoa.auth.secret=integration-test-secret-32-bytes-or-longer",
+	],
 )
 class AuthIntegrationTests {
 

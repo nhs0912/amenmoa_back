@@ -1,6 +1,18 @@
-# 아멘모아 이메일 인증
+# 아멘모아 인증
 
-Spring Boot에서 이메일 가입, 로그인, 토큰 갱신, 로그아웃을 처리합니다. 회원 정보와 비밀번호 해시는 MySQL에 저장하고, 로그인 세션은 Redis에서 관리합니다. Flutter 앱은 현재 Supabase에 연결돼 있으며, 전환할 때까지 기존 로그인 흐름을 사용합니다.
+## 기본 인증 모드
+
+`AUTH_MODE=supabase`가 기본입니다. Flutter가 Supabase 인증을 사용하고 Spring Security가 해당 프로젝트의 공개 키로 요청 토큰을 검증합니다. `SUPABASE_URL`에는 Flutter가 연결하는 것과 같은 프로젝트 URL을 지정합니다. Supabase 모드는 공개 JWKS에서 ES256 또는 RS256 검증 키를 가져옵니다.
+
+`GET /api/v1/me`의 첫 인증 요청에서 Supabase 사용자 UUID(`sub`)에 대응하는 MySQL `accounts` 행을 만듭니다. 같은 이메일의 기존 Spring 계정은 별개의 ID를 유지합니다. 응답의 `id`는 MySQL 숫자 ID이며 이메일이 없는 Supabase 계정은 `email`이 `null`일 수 있습니다. Supabase의 로그인 이력은 Supabase Auth에서 확인합니다.
+
+Flutter는 세션을 확인한 뒤 `/api/v1/me`를 호출합니다. 웹 배포에서는 같은 출처의 `/api/` 프록시를 사용하고, 모바일·데스크톱 빌드에서는 `--dart-define=API_BASE_URL=https://<api-host>`로 백엔드 주소를 지정합니다.
+
+## Spring 자체 인증으로 전환
+
+백엔드를 `AUTH_MODE=spring`으로 시작하고 기존 `AUTH_JWT_SECRET`과 `AUTH_REDIS_URL`을 설정합니다. Flutter는 `--dart-define=AUTH_MODE=spring`과 필요한 경우 `--dart-define=API_BASE_URL=https://<api-host>`를 사용해 다시 빌드합니다. 웹은 같은 출처의 `/api/`를 기본으로 사용합니다.
+
+인증 모드마다 해당 서버가 발급한 토큰을 사용하므로 전환할 때는 다시 로그인합니다. Spring 모드는 이미 Spring 비밀번호가 준비된 계정으로 로그인할 수 있습니다. 기존 Supabase 사용자까지 전환하려면 본인 확인을 거쳐 Spring 비밀번호를 등록하고 기존 MySQL 회원에 연결하는 절차를 먼저 마련합니다. MySQL의 회원 ID와 앱 데이터는 연결을 통해 유지할 수 있습니다.
 
 ## 로컬에서 실행하기
 
@@ -8,19 +20,18 @@ Rancher Desktop의 Moby 엔진에서, 백엔드 프로젝트 루트에서 실행
 
 ```sh
 docker --context rancher-desktop compose up -d mysql redis
-export AUTH_JWT_SECRET="$(openssl rand -hex 32)"
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-IntelliJ로 실행한다면 **Active profiles**에 `local`을 입력하고, **Environment variables**에 `AUTH_JWT_SECRET`을 추가합니다. 모든 환경에 서명 키가 필요합니다. 키를 바꾸면 이전 access token의 서명 검증에 실패하므로 동일한 배포 환경에서는 키를 안전하게 보관해 재사용합니다.
+IntelliJ로 실행한다면 **Active profiles**에 `local`을 입력합니다. Spring 모드를 테스트할 때는 **Environment variables**에 `AUTH_MODE=spring`과 `AUTH_JWT_SECRET`을 추가합니다. Spring 서명 키는 환경별로 보관하고 재사용합니다.
 
 로컬 Redis 주소는 기본적으로 `redis://127.0.0.1:6379`이며 `AUTH_REDIS_URL`로 바꿀 수 있습니다. `dev`, `staging`, `prod`에서는 `AUTH_REDIS_URL`을 지정합니다.
 
-Flyway V2는 `auth_sample_users`를 `accounts`로 바꾸고 기존 회원 행을 보존합니다. V3은 `auth_login_history`를 생성합니다. 이전 학습용 인증 토큰은 다시 사용할 수 없으므로 전환 후 새 API에서 로그인합니다. [DB 스키마와 테이블 준비](../README.md#db-스키마와-테이블-준비)
+Flyway V2는 `auth_sample_users`를 `accounts`로 바꾸고 기존 회원 행을 보존합니다. V3은 `auth_login_history`를 생성하고, V4는 Supabase 사용자 ID를 연결하는 컬럼을 추가합니다. [DB 스키마와 테이블 준비](../README.md#db-스키마와-테이블-준비)
 
 ## API 호출 순서
 
-모든 경로 앞에 `/api/v1`이 붙습니다. 요청 본문은 JSON입니다.
+모든 경로 앞에 `/api/v1`이 붙습니다. `GET /me`는 두 모드에서 지원합니다. 나머지 경로는 Spring 모드에서 사용합니다. 요청 본문은 JSON입니다.
 
 | 메서드와 경로 | 요청 | 성공 응답 |
 | --- | --- | --- |
@@ -55,7 +66,7 @@ curl -i http://localhost:8080/api/v1/auth/signup \
 
 `POST /api/v1/auth/login`에서 세션을 발급하면 `SUCCESS`, 입력한 자격 증명을 거절하면 `FAILURE`를 저장합니다. 이력은 계정 ID, 결과, 발생 시각으로 제한합니다. 계정을 확인하기 전에 거절했거나 계정을 찾지 못한 경우 `account_id`는 `NULL`입니다. 계정이 삭제되면 남은 이력의 `account_id`도 `NULL`이 됩니다.
 
-이력 저장에 실패하면 서버에 경고를 남기고 원래 로그인 응답을 반환합니다. 앱에서 발생한 로그인은 Flutter가 Spring Boot 인증으로 전환한 뒤부터 이 테이블에 기록됩니다.
+이력 저장에 실패하면 서버에 경고를 남기고 원래 로그인 응답을 반환합니다. 이 테이블은 Spring 모드의 이메일 로그인 요청을 기록합니다.
 
 ## 코드를 읽는 순서
 
@@ -73,9 +84,9 @@ curl -i http://localhost:8080/api/v1/auth/signup \
 - Bean Validation이 필드를 검사하도록 Kotlin의 `@field:Email`을 사용합니다. 비밀번호나 토큰을 담는 DTO는 자동 생성된 `toString()`에 원문이 포함되지 않도록 일반 `class`로 선언합니다. [AccountService.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/service/AccountService.kt), [LoginRequest.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/request/LoginRequest.kt), [TokenResponse.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/auth/dto/response/TokenResponse.kt)
 - JPA 엔티티는 일반 `class`로 선언하고 DB에서 생성하는 ID의 변경 범위를 제한합니다. 스키마 변경이 필요하면 적용된 Flyway 파일을 보존하고 다음 버전의 파일을 추가합니다. Hibernate의 `ddl-auto: validate`는 매핑과 스키마가 일치하는지 시작 시 확인합니다. [Account.kt](../src/main/kotlin/com/moa/amenmoa/api/domain/user/entity/Account.kt), [Flyway 마이그레이션](../src/main/resources/db/migration/), [application.yaml](../src/main/resources/application.yaml)
 
-## 공개 서비스 전환 전 남은 작업
+## Spring 자체 인증의 공개 서비스 전환 전 남은 작업
 
 - 이메일 소유 확인, 인증 메일 재전송, 미인증 계정의 로그인 차단, 비밀번호 재설정을 연결합니다. 인증 링크나 코드에는 만료 시간과 일회 사용 제약을 두어야 합니다.
 - 로그인·가입·중복 확인·인증 메일에 서버 측 요청 제한과 모니터링을 적용합니다. 이메일 중복 확인은 가입 여부를 노출하므로 공개 경로로 계속 제공할지도 결정합니다.
-- Flutter에서 실제 백엔드 인증 API와 안전한 토큰 저장을 연결합니다. 현재 프런트가 요구하는 이메일 인증과 가입 후 닉네임 설정 흐름을 백엔드 계약과 맞추고, 기존 Supabase 계정과 회원별 데이터의 이전 방식을 정합니다.
+- Flutter의 Spring 모드는 기존 계정 로그인을 지원합니다. 신규 가입과 이메일 인증, Supabase 계정의 비밀번호 등록과 계정 연결 절차를 준비합니다.
 - 배포 환경마다 서명 키, HTTPS와 운영용 Redis 연결을 구성합니다. Redis 세션을 잃으면 사용자가 다시 로그인해야 합니다.

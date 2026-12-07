@@ -10,4 +10,5 @@ interface AccountRepository : JpaRepository<Account, Long> {
 
     // Account?는 해당 이메일로 조회된 계정이 없을 때 null을 반환할 수 있다는 뜻이다.
     fun findByEmail(email: String): Account?
+    fun findBySupabaseUserId(supabaseUserId: String): Account?
 }

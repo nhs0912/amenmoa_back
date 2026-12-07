@@ -10,3 +10,7 @@ spring:
 logging:
   level:
     com.moa.amenmoa: DEBUG
+
+amenmoa:
+  auth:
+    supabase-url: ${SUPABASE_URL:https://hgytwbzapltumfdyqkkw.supabase.co}

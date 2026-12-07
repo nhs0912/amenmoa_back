@@ -17,6 +17,7 @@ import com.moa.amenmoa.api.global.security.AUTH_PATH
 import com.moa.amenmoa.api.global.security.CURRENT_ACCOUNT_PATH
 import com.moa.amenmoa.api.global.security.NICKNAME_AVAILABILITY_PATH
 import java.util.UUID
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
+@ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "spring")
 class AuthController(private val accounts: AccountService, private val tokens: AuthTokens) {
     @PostMapping("$AUTH_PATH/email-availability")
     fun emailAvailability(@RequestBody request: EmailRequest) =

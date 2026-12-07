@@ -10,6 +10,7 @@ import com.moa.amenmoa.api.domain.user.repository.AccountRepository
 import jakarta.validation.Validator
 import jakarta.validation.constraints.Email
 import org.hibernate.exception.ConstraintViolationException
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
@@ -19,6 +20,7 @@ import java.text.Normalizer
 import java.util.Locale
 
 @Service
+@ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "spring")
 class AccountService(
     private val accounts: AccountRepository,
     private val passwordEncoder: PasswordEncoder,
@@ -84,8 +86,9 @@ class AccountService(
         if (!hasValidPasswordLength(password)) rejectLogin()
 
         val account = accounts.findByEmail(normalizedEmail)
-        val matches = passwordEncoder.matches(password, account?.passwordHash ?: unknownAccountHash)
-        if (!matches || account == null) rejectLogin(account?.id)
+        val passwordHash = account?.passwordHash
+        val matches = passwordEncoder.matches(password, passwordHash ?: unknownAccountHash)
+        if (!matches || account == null || passwordHash == null) rejectLogin(account?.id)
 
         val response = tokens.start(account.id)
         loginHistory.record(account.id, LoginOutcome.SUCCESS)

@@ -15,11 +15,10 @@ Rancher Desktop을 실행한 뒤 백엔드 프로젝트 루트에서 MySQL과 Re
 
 ```sh
 docker --context rancher-desktop compose up -d mysql redis
-export AUTH_JWT_SECRET="$(openssl rand -hex 32)"
 ./gradlew bootRun --args='--spring.profiles.active=local'
 ```
 
-IntelliJ의 실행 설정에는 활성 프로필 `local`과 환경 변수 `AUTH_JWT_SECRET`을 지정합니다. Redis 기본 주소는 `redis://127.0.0.1:6379`이며 `AUTH_REDIS_URL`로 변경할 수 있습니다.
+IntelliJ의 실행 설정에는 활성 프로필 `local`을 지정합니다. 기본 인증은 `supabase`이며 로컬의 `SUPABASE_URL` 기본값은 Flutter의 개발 프로젝트와 같습니다.
 
 ## 서버 실행
 
@@ -30,12 +29,14 @@ SPRING_PROFILES_ACTIVE=dev
 DB_URL=jdbc:mysql://<db-host>:3306/amenmoa
 DB_USERNAME=<db-user>
 DB_PASSWORD=<db-password>
-AUTH_REDIS_URL=rediss://<redis-host>:6379
-AUTH_JWT_SECRET=<secret>
+AUTH_MODE=supabase
+SUPABASE_URL=https://<project-ref>.supabase.co
 PORT=8080
 ```
 
-스테이징은 `staging`, 운영은 `prod`로 지정합니다. 세 환경의 DB와 Redis 주소 및 JWT 서명 키는 각 배포 환경에 주입합니다. 실제 비밀번호와 키는 Git 밖에 보관합니다. `.env` 파일은 Spring Boot가 자동으로 읽지 않습니다.
+스테이징은 `staging`, 운영은 `prod`로 지정합니다. Flutter와 백엔드는 환경별로 같은 Supabase 프로젝트를 사용합니다. 실제 비밀번호와 키는 Git 밖에 보관합니다. `.env` 파일은 Spring Boot가 자동으로 읽지 않습니다.
+
+Spring 자체 인증으로 전환하려면 백엔드에 `AUTH_MODE=spring`, 기존 `AUTH_JWT_SECRET`, `AUTH_REDIS_URL`을 지정하고 Flutter도 같은 모드로 다시 빌드합니다. 기존 Supabase 계정으로 Spring에 로그인하려면 별도 자격 증명 준비가 필요합니다. [인증 모드와 전환 절차](docs/AUTH.md)
 
 개발은 애플리케이션 DEBUG 로그, 스테이징과 운영은 INFO 로그를 사용합니다. MySQL·Redis Testcontainers 기반 통합 테스트를 실행하려면 Docker가 필요합니다.
 

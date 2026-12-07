@@ -9,6 +9,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.script.RedisScript
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm
@@ -19,6 +20,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters
 import org.springframework.stereotype.Service
 
 @Service
+@ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "spring")
 class AuthTokens(
     private val encoder: JwtEncoder,
     private val properties: AuthProperties,
