@@ -60,4 +60,20 @@ allOpen {
 
 tasks.withType<Test> {
 	useJUnitPlatform()
+
+	val rancherSocket = file("${System.getProperty("user.home")}/.rd/docker.sock")
+	if (System.getProperty("os.name").startsWith("Mac") &&
+		!providers.environmentVariable("CI").isPresent &&
+		rancherSocket.exists()
+	) {
+		val rancherHost = "unix://${rancherSocket.absolutePath}"
+		val dockerHost = environment["DOCKER_HOST"]?.toString()
+		if (dockerHost.isNullOrBlank() || dockerHost == rancherHost) {
+			// The Mac socket connects to Docker; helper containers mount the socket inside its VM.
+			environment("DOCKER_HOST", rancherHost)
+			if (environment["TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE"]?.toString().isNullOrBlank()) {
+				environment("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+			}
+		}
+	}
 }

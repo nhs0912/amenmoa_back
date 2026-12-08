@@ -40,6 +40,8 @@ Spring 자체 인증으로 전환하려면 백엔드에 `AUTH_MODE=spring`, 기�
 
 개발은 애플리케이션 DEBUG 로그, 스테이징과 운영은 INFO 로그를 사용합니다. MySQL·Redis Testcontainers 기반 통합 테스트를 실행하려면 Docker가 필요합니다.
 
+Mac에서 Rancher Desktop의 Moby 엔진을 시작하면 Gradle 테스트가 `~/.rd/docker.sock`을 기본으로 사용합니다. IntelliJ는 **Run tests using**을 **Gradle**로 설정하면 같은 기본값을 사용합니다. 예전에 실행 설정에 추가한 `DOCKER_HOST`와 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`는 제거해도 됩니다. 다른 Docker 호스트를 명시하면 해당 설정을 사용합니다.
+
 ## DB 스키마와 테이블 준비
 
 MySQL에서 스키마와 데이터베이스는 같은 단위입니다. 로컬 Compose와 GitOps 개발 환경은 빈 데이터 볼륨을 처음 시작할 때 `amenmoa`를 생성합니다. 외부 MySQL 8.4 서버를 사용할 때는 백엔드 프로젝트 루트에서 DB 관리자 계정으로 스키마를 먼저 만듭니다.
