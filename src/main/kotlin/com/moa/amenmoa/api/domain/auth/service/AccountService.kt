@@ -14,8 +14,6 @@ import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
-import java.text.Normalizer
-import java.util.Locale
 
 @Service
 @ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "spring")
@@ -99,26 +97,6 @@ class AccountService(
         throw AccountException(AccountFailure.INVALID_CREDENTIALS)
     }
 
-    private fun normalizeNickname(input: String): NormalizedNickname {
-        if (input.length > 255) throw AccountException(AccountFailure.INVALID_NICKNAME)
-        val display = Normalizer.normalize(input.trim(), Normalizer.Form.NFC)
-        val key = Normalizer.normalize(display.lowercase(Locale.ROOT), Normalizer.Form.NFC)
-        if (
-            display.length > 255 || key.length > 255 || hiddenNicknameCharacters.containsMatchIn(display) ||
-            grapheme.findAll(display).count() !in 2..20
-        ) {
-            throw AccountException(AccountFailure.INVALID_NICKNAME)
-        }
-        return NormalizedNickname(display, key)
-    }
-
     private fun encodePassword(password: String): String =
         checkNotNull(passwordEncoder.encode(password)) { "Password encoder returned no hash" }
-
-    private data class NormalizedNickname(val display: String, val key: String)
-
-    private companion object {
-        val grapheme = Regex("\\X")
-        val hiddenNicknameCharacters = Regex("[\\x{0000}-\\x{001F}\\x{007F}-\\x{009F}\\x{200B}\\x{200E}-\\x{200F}\\x{202A}-\\x{202E}\\x{2060}-\\x{206F}\\x{FEFF}]")
-    }
 }

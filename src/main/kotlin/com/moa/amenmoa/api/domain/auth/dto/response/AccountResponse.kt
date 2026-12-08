@@ -5,4 +5,5 @@ data class AccountResponse(
     val email: String?,
     val nickname: String,
     val supabaseUserId: String? = null,
+    val nicknameRegistered: Boolean = true,
 )

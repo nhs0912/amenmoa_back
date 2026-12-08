@@ -33,6 +33,7 @@ internal const val SUPABASE_PASSWORD_LOGIN_PATH = "$AUTH_PATH/supabase/login"
 internal const val EMAIL_AVAILABILITY_PATH = "$AUTH_PATH/email-availability"
 internal const val NICKNAME_AVAILABILITY_PATH = "/api/v1/users/nickname-availability"
 internal const val CURRENT_ACCOUNT_PATH = "/api/v1/me"
+internal const val CURRENT_NICKNAME_PATH = "$CURRENT_ACCOUNT_PATH/nickname"
 internal const val SPRING_PASSWORD_PATH = "$CURRENT_ACCOUNT_PATH/spring-password"
 
 internal enum class AuthMode { SUPABASE, SPRING }
@@ -82,6 +83,8 @@ internal class AuthSecurityConfiguration {
     fun corsConfigurationSource(): CorsConfigurationSource =
         UrlBasedCorsConfigurationSource().apply {
             registerCorsConfiguration(CURRENT_ACCOUNT_PATH, localAccountCors("GET"))
+            registerCorsConfiguration(CURRENT_NICKNAME_PATH, localAccountCors("PUT"))
+            registerCorsConfiguration(NICKNAME_AVAILABILITY_PATH, localAccountCors("POST"))
             registerCorsConfiguration(SPRING_PASSWORD_PATH, localAccountCors("PUT"))
             registerCorsConfiguration(SUPABASE_PASSWORD_LOGIN_PATH, localAccountCors("POST"))
             listOf("login", "refresh", "logout").forEach { action ->
@@ -120,7 +123,7 @@ internal class AuthSecurityConfiguration {
                     ).permitAll()
                 } else {
                     requests.requestMatchers(HttpMethod.POST, SUPABASE_PASSWORD_LOGIN_PATH).permitAll()
-                    requests.requestMatchers("$AUTH_PATH/**", NICKNAME_AVAILABILITY_PATH).denyAll()
+                    requests.requestMatchers("$AUTH_PATH/**").denyAll()
                 }
                 requests.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                     .requestMatchers("/api/v1/**").authenticated()

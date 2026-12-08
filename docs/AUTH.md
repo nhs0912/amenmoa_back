@@ -8,6 +8,12 @@
 
 Flutter는 세션을 확인한 뒤 `/api/v1/me`를 호출합니다. 웹 배포에서는 같은 출처의 `/api/` 프록시를 사용하고, 모바일·데스크톱 빌드에서는 `--dart-define=API_BASE_URL=https://<api-host>`로 백엔드 주소를 지정합니다.
 
+## Supabase 닉네임
+
+Flutter는 로그인 토큰으로 닉네임 사용 가능 여부를 확인하고, 저장할 때 서버가 같은 조건을 다시 검사합니다. Supabase와 Spring 계정은 MySQL `accounts.nickname_key`의 고유 제약을 공유합니다. 본인이 사용 중인 닉네임은 계속 사용할 수 있습니다.
+
+처음 조회할 때 기존 Supabase 프로필의 닉네임이 유효하고 비어 있는 키라면 해당 회원에 연결합니다. 이미 다른 계정이 같은 닉네임을 사용 중이면 `nicknameRegistered=false`를 반환해 새 닉네임을 입력하게 합니다. 등록한 닉네임은 MySQL에서 관리하므로 새 토큰의 예전 프로필 정보로 덮어쓰이지 않습니다.
+
 ## 이메일 중복 확인 설정
 
 Flutter 가입 화면은 `POST /api/v1/auth/email-availability`로 이메일을 사전 확인합니다. 서버의 인증 모드에 따라 Supabase 계정 또는 Spring 계정을 조회합니다. 어느 모드든 실제 가입 시 인증 서버가 중복을 최종 판단합니다.
@@ -45,12 +51,13 @@ Flyway V2는 `auth_sample_users`를 `accounts`로 바꾸고 기존 회원 행을
 
 ## API 호출 순서
 
-모든 경로 앞에 `/api/v1`이 붙습니다. `GET /me`와 `POST /auth/email-availability`는 두 모드에서 지원합니다. `POST /auth/supabase/login`과 `PUT /me/spring-password`는 Supabase 모드에서 지원합니다. 나머지 인증 경로는 Spring 모드에서 사용합니다. 요청 본문은 JSON입니다.
+모든 경로 앞에 `/api/v1`이 붙습니다. `GET /me`와 `POST /auth/email-availability`는 두 모드에서 지원합니다. `POST /auth/supabase/login`과 `PUT /me/spring-password`는 Supabase 모드에서 지원합니다. `POST /users/nickname-availability`는 두 모드에서 지원하며 Supabase 모드에서는 Bearer 토큰이 필요합니다. `PUT /me/nickname`은 Supabase 모드에서 지원합니다. 나머지 인증 경로는 Spring 모드에서 사용합니다. 요청 본문은 JSON입니다.
 
 | 메서드와 경로 | 요청 | 성공 응답 |
 | --- | --- | --- |
 | POST `/auth/email-availability` | `{"email":"member@example.com"}` | 200, `{"available":true}` |
 | POST `/users/nickname-availability` | `{"nickname":"기도모아"}` | 200, `{"available":true}` |
+| PUT `/me/nickname` | Supabase Bearer 토큰 및 `{"nickname":"기도모아"}` | 200, 등록된 닉네임과 회원 정보 |
 | POST `/auth/signup` | `email`, `nickname`, `password` | 201, `id`(숫자)·`email`·`nickname` |
 | POST `/auth/supabase/login` | `email`, `password` | 200, Supabase 세션 필드 및 `spring_credential_status` |
 | PUT `/me/spring-password` | Supabase Bearer 토큰 및 SNS 계정의 새 `password` | 204 |

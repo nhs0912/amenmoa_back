@@ -229,6 +229,64 @@ class SupabaseAuthIntegrationTests {
         assertNull(jdbc.queryForObject("SELECT password_hash FROM accounts WHERE supabase_user_id = ?", String::class.java, subject.toString()))
     }
 
+    @Test
+    fun `Supabase 닉네임은 인증이 필요하며 같은 정규화 값은 한 회원만 저장할 수 있다`() {
+        val firstSubject = UUID.randomUUID()
+        val firstEmail = "nickname-first@example.test"
+        val firstToken = accessToken(firstSubject, firstEmail, nickname = null)
+        val secondToken = accessToken(UUID.randomUUID(), "nickname-second@example.test", nickname = null)
+        val checkPath = "/users/nickname-availability"
+        val savePath = "/me/nickname"
+        val first = json.writeValueAsString(mapOf("nickname" to "  함께Moa  "))
+        val same = json.writeValueAsString(mapOf("nickname" to "함께MOA"))
+
+        assertEquals(401, request("POST", checkPath, body = first).statusCode())
+        assertEquals(401, request("PUT", savePath, body = first).statusCode())
+        assertEquals(400, request("PUT", savePath, firstToken, """{"nickname":"z"}""").statusCode())
+
+        val before = request("GET", "/me", firstToken)
+        assertEquals(false, json.readTree(before.body()).path("nicknameRegistered").asBoolean())
+        val free = request("POST", checkPath, firstToken, first)
+        assertEquals(200, free.statusCode())
+        assertTrue(json.readTree(free.body()).path("available").asBoolean())
+
+        val saved = request("PUT", savePath, firstToken, first)
+        assertEquals(200, saved.statusCode())
+        val profile = json.readTree(saved.body())
+        assertEquals("함께Moa", profile.path("nickname").stringValue())
+        assertTrue(profile.path("nicknameRegistered").asBoolean())
+        assertEquals("함께moa", jdbc.queryForObject(
+            "SELECT nickname_key FROM accounts WHERE supabase_user_id = ?", String::class.java, firstSubject.toString(),
+        ))
+
+        val mine = request("POST", checkPath, firstToken, same)
+        assertTrue(json.readTree(mine.body()).path("available").asBoolean())
+        val taken = request("POST", checkPath, secondToken, same)
+        assertEquals(false, json.readTree(taken.body()).path("available").asBoolean())
+        val rejected = request("PUT", savePath, secondToken, same)
+        assertEquals(409, rejected.statusCode())
+        assertEquals("NICKNAME_TAKEN", json.readTree(rejected.body()).path("code").stringValue())
+
+        val refreshedJwt = accessToken(firstSubject, firstEmail, nickname = "기존메타데이터")
+        val refreshed = json.readTree(request("GET", "/me", refreshedJwt).body())
+        assertEquals("함께Moa", refreshed.path("nickname").stringValue())
+        assertEquals(profile.path("id"), refreshed.path("id"))
+    }
+
+    @Test
+    fun `기존 Supabase 닉네임은 사용 가능하면 기존 회원에게 연결한다`() {
+        val email = "legacy-name@example.test"
+        val subject = UUID.randomUUID()
+        val response = request("GET", "/me", accessToken(subject, email, nickname = "기존이름"))
+        assertEquals(200, response.statusCode())
+        val profile = json.readTree(response.body())
+        assertEquals("기존이름", profile.path("nickname").stringValue())
+        assertTrue(profile.path("nicknameRegistered").asBoolean())
+        assertEquals("기존이름", jdbc.queryForObject(
+            "SELECT nickname_key FROM accounts WHERE supabase_user_id = ?", String::class.java, subject.toString(),
+        ))
+    }
+
     private fun grantResponse(subject: UUID, email: String, confirmed: Boolean = true, mfa: Boolean = false) =
         json.readTree(json.writeValueAsString(
             mapOf<String, Any?>(
@@ -288,6 +346,7 @@ class SupabaseAuthIntegrationTests {
             email: String,
             issuedSecondsAgo: Long = 0,
             authenticationSecondsAgo: Long = 0,
+            nickname: String? = "기도하는모아",
         ): String = SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType.JWT).build(),
             JWTClaimsSet.Builder()
@@ -302,7 +361,7 @@ class SupabaseAuthIntegrationTests {
                 .claim("email", email)
                 .claim("amr", listOf(mapOf("method" to "oauth", "timestamp" to Instant.now().epochSecond - authenticationSecondsAgo)))
                 .claim("app_metadata", mapOf("providers" to listOf("email", "google")))
-                .claim("user_metadata", mapOf("nickname" to "기도하는모아"))
+                .claim("user_metadata", nickname?.let { mapOf("nickname" to it) } ?: emptyMap<String, String>())
                 .build(),
         ).apply { sign(ECDSASigner(key)) }.serialize()
     }
