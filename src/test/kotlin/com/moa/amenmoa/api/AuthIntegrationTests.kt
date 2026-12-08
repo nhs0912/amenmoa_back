@@ -6,6 +6,8 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.security.crypto.password.PasswordEncoder
+import java.util.UUID
 import org.springframework.test.context.ActiveProfiles
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.junit.jupiter.Container
@@ -44,7 +46,27 @@ class AuthIntegrationTests {
 	@Autowired
 	private lateinit var jdbc: JdbcTemplate
 
+	@Autowired
+	private lateinit var passwords: PasswordEncoder
+
 	private val client = HttpClient.newHttpClient()
+
+	@Test
+	fun `Spring 로그인은 연결된 Supabase 회원의 기존 MySQL ID와 UUID를 반환한다`() {
+		val subject = UUID.randomUUID().toString()
+		val email = "linked@example.com"
+		val password = "fallback-password"
+		jdbc.update(
+			"INSERT INTO accounts (email, nickname, password_hash, supabase_user_id, created_at) " +
+				"VALUES (?, '연결회원', ?, ?, UTC_TIMESTAMP(6))",
+			email, passwords.encode(password), subject,
+		)
+		val accountId = jdbc.queryForObject("SELECT id FROM accounts WHERE email = ?", Long::class.java, email)
+		val login = request("POST", "/auth/login", 200, mapOf("email" to email, "password" to password)).json()
+		val profile = request("GET", "/me", 200, token = login.path("accessToken").stringValue()).json()
+		assertEquals(accountId, profile.path("id").longValue())
+		assertEquals(subject, profile.path("supabaseUserId").stringValue())
+	}
 
 	@Test
 	fun `가입에서 로그아웃까지 MySQL과 Redis를 거쳐 처리한다`() {
@@ -107,7 +129,8 @@ class AuthIntegrationTests {
 
 		val accountId = created.path("id").longValue()
 		val history = jdbc.query(
-			"SELECT account_id, outcome, occurred_at FROM auth_login_history ORDER BY id",
+			"SELECT account_id, outcome, occurred_at FROM auth_login_history WHERE account_id = ? OR account_id IS NULL ORDER BY id",
+			{ statement -> statement.setLong(1, accountId) },
 		) { row, _ ->
 			assertNotNull(row.getTimestamp("occurred_at"))
 			row.getObject("account_id", Long::class.javaObjectType) to row.getString("outcome")

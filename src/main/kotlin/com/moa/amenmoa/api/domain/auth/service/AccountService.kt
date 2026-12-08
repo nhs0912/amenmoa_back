@@ -7,8 +7,6 @@ import com.moa.amenmoa.api.domain.auth.repository.LoginHistoryRepository
 import com.moa.amenmoa.api.domain.auth.repository.LoginOutcome
 import com.moa.amenmoa.api.domain.user.entity.Account
 import com.moa.amenmoa.api.domain.user.repository.AccountRepository
-import jakarta.validation.Validator
-import jakarta.validation.constraints.Email
 import org.hibernate.exception.ConstraintViolationException
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.dao.DataIntegrityViolationException
@@ -24,25 +22,23 @@ import java.util.Locale
 class AccountService(
     private val accounts: AccountRepository,
     private val passwordEncoder: PasswordEncoder,
-    private val validator: Validator,
+    private val credentials: AccountCredentials,
     private val tokens: AuthTokens,
     private val loginHistory: LoginHistoryRepository,
 ) {
     // 존재하지 않는 계정도 BCrypt 비교를 한 번 수행해서 응답 시간 차이를 줄인다.
     private val unknownAccountHash = encodePassword("unused-account-password")
 
-    fun isEmailAvailable(email: String): Boolean = !accounts.existsByEmail(normalizeEmail(email))
+    fun isEmailAvailable(email: String): Boolean = !accounts.existsByEmail(credentials.normalizeEmail(email))
 
     fun isNicknameAvailable(nickname: String): Boolean =
         !accounts.existsByNicknameKey(normalizeNickname(nickname).key)
 
     @Transactional
     fun register(email: String, nickname: String, password: String): Account {
-        val normalizedEmail = normalizeEmail(email)
+        val normalizedEmail = credentials.normalizeEmail(email)
         val normalizedNickname = normalizeNickname(nickname)
-        if (!hasValidPasswordLength(password) || password.codePointCount(0, password.length) < 12) {
-            throw AccountException(AccountFailure.INVALID_PASSWORD)
-        }
+        requireNewPassword(password)
 
         if (accounts.existsByEmail(normalizedEmail)) throw AccountException(AccountFailure.EMAIL_TAKEN)
         if (accounts.existsByNicknameKey(normalizedNickname.key)) {
@@ -79,7 +75,7 @@ class AccountService(
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     fun login(email: String, password: String): TokenResponse {
         val normalizedEmail = try {
-            normalizeEmail(email)
+            credentials.normalizeEmail(email)
         } catch (_: AccountException) {
             rejectLogin()
         }
@@ -103,16 +99,6 @@ class AccountService(
         throw AccountException(AccountFailure.INVALID_CREDENTIALS)
     }
 
-    private fun normalizeEmail(input: String): String {
-        if (input.length > 512) throw AccountException(AccountFailure.INVALID_EMAIL)
-        // 아멘모아는 이메일 전체의 대소문자를 구분하지 않는다.
-        val email = input.trim().lowercase(Locale.ROOT)
-        if (email.isEmpty() || email.length > 254 || validator.validate(EmailAddress(email)).isNotEmpty()) {
-            throw AccountException(AccountFailure.INVALID_EMAIL)
-        }
-        return email
-    }
-
     private fun normalizeNickname(input: String): NormalizedNickname {
         if (input.length > 255) throw AccountException(AccountFailure.INVALID_NICKNAME)
         val display = Normalizer.normalize(input.trim(), Normalizer.Form.NFC)
@@ -128,12 +114,6 @@ class AccountService(
 
     private fun encodePassword(password: String): String =
         checkNotNull(passwordEncoder.encode(password)) { "Password encoder returned no hash" }
-
-    private fun hasValidPasswordLength(password: String): Boolean =
-        // BCrypt 입력 제한은 글자 수가 아닌 UTF-8 바이트 수다. 비밀번호 공백은 그대로 둔다.
-        password.length in 1..72 && password.toByteArray(Charsets.UTF_8).size <= 72 && !password.isBlank()
-
-    private data class EmailAddress(@field:Email val value: String)
 
     private data class NormalizedNickname(val display: String, val key: String)
 

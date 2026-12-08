@@ -4,4 +4,5 @@ data class AccountResponse(
     val id: Long,
     val email: String?,
     val nickname: String,
+    val supabaseUserId: String? = null,
 )

@@ -13,4 +13,5 @@ logging:
 
 amenmoa:
   auth:
-    supabase-url: ${SUPABASE_URL:https://hgytwbzapltumfdyqkkw.supabase.co}
+    supabase-url: ${SUPABASE_URL:https://ekbrttaugdjbbwowtigp.supabase.co}
+    supabase-publishable-key: ${SUPABASE_PUBLISHABLE_KEY:sb_publishable_sQZ3tB4vwGUB4IPHfiV_Mw_jEvesXYa}

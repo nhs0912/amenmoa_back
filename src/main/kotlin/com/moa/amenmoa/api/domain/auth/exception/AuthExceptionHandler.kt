@@ -2,6 +2,7 @@ package com.moa.amenmoa.api.domain.auth.exception
 
 import com.moa.amenmoa.api.domain.auth.controller.AuthController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
+import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
 import com.moa.amenmoa.api.global.response.ErrorResponse
 import org.springframework.dao.QueryTimeoutException
 import org.springframework.data.redis.RedisConnectionFailureException
@@ -11,7 +12,9 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
-@RestControllerAdvice(assignableTypes = [AuthController::class, SupabaseAccountController::class])
+@RestControllerAdvice(
+    assignableTypes = [AuthController::class, SupabaseAccountController::class, SupabaseSpringPasswordController::class],
+)
 class AuthExceptionHandler {
     @ExceptionHandler(AccountException::class)
     fun accountError(exception: AccountException): ResponseEntity<ErrorResponse> {
@@ -20,6 +23,9 @@ class AuthExceptionHandler {
                 HttpStatus.BAD_REQUEST
             AccountFailure.EMAIL_TAKEN, AccountFailure.NICKNAME_TAKEN -> HttpStatus.CONFLICT
             AccountFailure.INVALID_CREDENTIALS -> HttpStatus.UNAUTHORIZED
+            AccountFailure.SUPABASE_REAUTHENTICATION_REQUIRED,
+            AccountFailure.SUPABASE_VERIFIED_EMAIL_REQUIRED -> HttpStatus.FORBIDDEN
+            AccountFailure.SPRING_PASSWORD_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
         }
         return error(status, exception.failure.name)
     }

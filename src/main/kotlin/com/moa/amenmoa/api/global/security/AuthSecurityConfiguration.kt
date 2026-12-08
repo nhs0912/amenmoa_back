@@ -8,7 +8,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Profile
 import org.springframework.http.HttpMethod
+import org.springframework.security.config.Customizer
 import org.springframework.security.config.annotation.web.builders.HttpSecurity
 import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
@@ -22,10 +24,14 @@ import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.web.cors.CorsConfiguration
+import org.springframework.web.cors.CorsConfigurationSource
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 
 internal const val AUTH_PATH = "/api/v1/auth"
 internal const val NICKNAME_AVAILABILITY_PATH = "/api/v1/users/nickname-availability"
 internal const val CURRENT_ACCOUNT_PATH = "/api/v1/me"
+internal const val SPRING_PASSWORD_PATH = "$CURRENT_ACCOUNT_PATH/spring-password"
 
 internal enum class AuthMode { SUPABASE, SPRING }
 
@@ -70,10 +76,28 @@ internal class AuthSecurityConfiguration {
     fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
 
     @Bean
+    @Profile("local")
+    fun corsConfigurationSource(): CorsConfigurationSource =
+        UrlBasedCorsConfigurationSource().apply {
+            registerCorsConfiguration(CURRENT_ACCOUNT_PATH, localAccountCors("GET"))
+            registerCorsConfiguration(SPRING_PASSWORD_PATH, localAccountCors("PUT"))
+            listOf("login", "refresh", "logout").forEach { action ->
+                registerCorsConfiguration("$AUTH_PATH/$action", localAccountCors("POST"))
+            }
+        }
+
+    private fun localAccountCors(method: String) = CorsConfiguration().apply {
+        allowedOrigins = listOf("http://localhost:3000", "http://127.0.0.1:3000")
+        allowedMethods = listOf(method)
+        allowedHeaders = listOf("Authorization", "Content-Type")
+    }
+
+    @Bean
     fun apiSecurity(http: HttpSecurity, decoder: JwtDecoder, auth: AuthModeProperties): SecurityFilterChain =
         http
             // 쿠키를 사용하지 않는 API이므로 보호 경로는 Authorization 헤더의 Bearer 토큰으로 인증합니다.
             .csrf { it.disable() }
+            .cors(Customizer.withDefaults())
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests { requests ->
                 requests.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()

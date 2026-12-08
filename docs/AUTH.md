@@ -12,7 +12,9 @@ Flutter는 세션을 확인한 뒤 `/api/v1/me`를 호출합니다. 웹 배포�
 
 백엔드를 `AUTH_MODE=spring`으로 시작하고 기존 `AUTH_JWT_SECRET`과 `AUTH_REDIS_URL`을 설정합니다. Flutter는 `--dart-define=AUTH_MODE=spring`과 필요한 경우 `--dart-define=API_BASE_URL=https://<api-host>`를 사용해 다시 빌드합니다. 웹은 같은 출처의 `/api/`를 기본으로 사용합니다.
 
-인증 모드마다 해당 서버가 발급한 토큰을 사용하므로 전환할 때는 다시 로그인합니다. Spring 모드는 이미 Spring 비밀번호가 준비된 계정으로 로그인할 수 있습니다. 기존 Supabase 사용자까지 전환하려면 본인 확인을 거쳐 Spring 비밀번호를 등록하고 기존 MySQL 회원에 연결하는 절차를 먼저 마련합니다. MySQL의 회원 ID와 앱 데이터는 연결을 통해 유지할 수 있습니다.
+Supabase 모드에서 `GET /api/v1/me`를 호출하면 MySQL 회원 행에 Supabase UUID, 토큰의 이메일, 연결된 로그인 제공자 목록을 기록합니다. `PUT /api/v1/me/spring-password`는 같은 행에 Spring 로그인용 이메일과 BCrypt 해시를 저장합니다. 최근 10분 안에 발급 근거가 된 로그인을 확인하고, Supabase 사용자 API에서 이메일 인증 여부를 조회합니다. 이 조회에 필요한 `SUPABASE_PUBLISHABLE_KEY`는 백엔드의 `SUPABASE_URL`과 같은 프로젝트의 공개 키를 사용합니다.
+
+전환 전 사용자는 Supabase로 로그인하고 Flutter의 **프로필 → 전환용 비밀번호**에서 비밀번호를 등록합니다. 같은 이메일을 이미 다른 Spring 회원이 사용 중이라면 등록은 HTTP 409로 끝납니다. 전환 후 등록한 이메일과 비밀번호로 다시 로그인하면 기존 MySQL 회원 ID와 Supabase UUID를 사용합니다.
 
 ## 로컬에서 실행하기
 
@@ -88,5 +90,5 @@ curl -i http://localhost:8080/api/v1/auth/signup \
 
 - 이메일 소유 확인, 인증 메일 재전송, 미인증 계정의 로그인 차단, 비밀번호 재설정을 연결합니다. 인증 링크나 코드에는 만료 시간과 일회 사용 제약을 두어야 합니다.
 - 로그인·가입·중복 확인·인증 메일에 서버 측 요청 제한과 모니터링을 적용합니다. 이메일 중복 확인은 가입 여부를 노출하므로 공개 경로로 계속 제공할지도 결정합니다.
-- Flutter의 Spring 모드는 기존 계정 로그인을 지원합니다. 신규 가입과 이메일 인증, Supabase 계정의 비밀번호 등록과 계정 연결 절차를 준비합니다.
+- Flutter의 Spring 모드는 기존 계정 로그인을 지원합니다. 신규 가입과 이메일 인증을 준비합니다.
 - 배포 환경마다 서명 키, HTTPS와 운영용 Redis 연결을 구성합니다. Redis 세션을 잃으면 사용자가 다시 로그인해야 합니다.
