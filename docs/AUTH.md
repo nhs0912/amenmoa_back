@@ -8,13 +8,25 @@
 
 Flutter는 세션을 확인한 뒤 `/api/v1/me`를 호출합니다. 웹 배포에서는 같은 출처의 `/api/` 프록시를 사용하고, 모바일·데스크톱 빌드에서는 `--dart-define=API_BASE_URL=https://<api-host>`로 백엔드 주소를 지정합니다.
 
+## 이메일 중복 확인 설정
+
+Flutter 가입 화면은 `POST /api/v1/auth/email-availability`로 이메일을 사전 확인합니다. 서버의 인증 모드에 따라 Supabase 계정 또는 Spring 계정을 조회합니다. 어느 모드든 실제 가입 시 인증 서버가 중복을 최종 판단합니다.
+
+Supabase 모드에서는 Flutter 및 백엔드와 연결된 동일 프로젝트의 **SQL Editor**에서 [이메일 조회 SQL](../scripts/supabase/email_availability.sql)을 적용하고, 백엔드 실행 환경에 그 프로젝트의 `SUPABASE_SECRET_KEY`(`sb_secret_…`)를 등록합니다. Pi 5에서는 `amenmoa-dev-secrets`의 같은 이름의 키를 사용합니다. 키는 서버 환경에만 저장합니다.
+
+개발 웹은 같은 출처의 `/api/` 프록시를 사용합니다. Mac에서 Flutter 웹을 별도로 실행할 때는 `flutter run -d chrome --web-hostname localhost --web-port 3000 --dart-define=API_BASE_URL=http://127.0.0.1:8080`을 사용합니다. 모바일과 데스크톱에는 접근 가능한 Kotlin API 주소를 `API_BASE_URL`로 지정합니다.
+
+중복 확인은 가입 여부를 공개합니다. 백엔드 인스턴스당 분당 120건으로 제한합니다. Supabase가 확인한 중복 결과는 Redis에 15초간 캐시하며, Redis 키에는 이메일의 HMAC을 사용합니다. Redis에 오류가 나거나 캐시가 없으면 Supabase에 조회합니다. Supabase 설정이 빠졌거나 조회가 실패하면 HTTP 503을 반환합니다.
+
 ## Spring 자체 인증으로 전환
 
 백엔드를 `AUTH_MODE=spring`으로 시작하고 기존 `AUTH_JWT_SECRET`과 `AUTH_REDIS_URL`을 설정합니다. Flutter는 `--dart-define=AUTH_MODE=spring`과 필요한 경우 `--dart-define=API_BASE_URL=https://<api-host>`를 사용해 다시 빌드합니다. 웹은 같은 출처의 `/api/`를 기본으로 사용합니다.
 
-Supabase 모드에서 `GET /api/v1/me`를 호출하면 MySQL 회원 행에 Supabase UUID, 토큰의 이메일, 연결된 로그인 제공자 목록을 기록합니다. `PUT /api/v1/me/spring-password`는 같은 행에 Spring 로그인용 이메일과 BCrypt 해시를 저장합니다. 최근 10분 안에 발급 근거가 된 로그인을 확인하고, Supabase 사용자 API에서 이메일 인증 여부를 조회합니다. 이 조회에 필요한 `SUPABASE_PUBLISHABLE_KEY`는 백엔드의 `SUPABASE_URL`과 같은 프로젝트의 공개 키를 사용합니다.
+Supabase 모드에서는 이메일 인증 뒤 앱에서 비밀번호로 로그인하면 `POST /api/v1/auth/supabase/login`이 동일한 비밀번호를 Supabase에 검증하고 MySQL의 기존 회원 행에 BCrypt 해시를 저장합니다. 이메일 인증 링크를 쓰는 경우 앱에서 인증 완료를 누를 때 이 로그인을 실행합니다. 코드로 인증한 경우 첫 이메일·비밀번호 로그인에서 저장합니다. 응답의 `spring_credential_status`는 `ready`, `email_conflict`, `mfa_enabled`입니다. 같은 이메일을 쓰는 별도 Spring 계정은 보존하며, Supabase MFA를 사용 중인 회원은 독립 Spring 비밀번호 로그인을 준비할 수 없습니다.
 
-전환 전 사용자는 Supabase로 로그인하고 Flutter의 **프로필 → 전환용 비밀번호**에서 비밀번호를 등록합니다. 같은 이메일을 이미 다른 Spring 회원이 사용 중이라면 등록은 HTTP 409로 끝납니다. 전환 후 등록한 이메일과 비밀번호로 다시 로그인하면 기존 MySQL 회원 ID와 Supabase UUID를 사용합니다.
+SNS로만 가입한 사용자는 최근 로그인과 확인된 이메일로 **프로필 → 이메일 로그인 비밀번호**에서 Spring용 비밀번호를 설정할 수 있습니다. 이메일 사용자와 SNS 사용자 모두 같은 MySQL ID와 기기 기록을 사용합니다. 백엔드는 `SUPABASE_URL`과 같은 프로젝트의 `SUPABASE_PUBLISHABLE_KEY`로 Supabase Auth를 호출합니다.
+
+Supabase에서 비밀번호를 별도로 변경하거나 재설정하면 앱에서 새 비밀번호로 로그인한 시점에 MySQL 해시가 갱신됩니다. 변경과 앱 로그인이 서로 다른 시점에 일어날 수 있으므로 운영 전환 전에 계정의 비밀번호 동기화를 확인합니다. Spring 모드에서는 MySQL과 Redis로 로그인하며 Supabase와 연결되지 않아도 동작합니다.
 
 ## 로컬에서 실행하기
 
@@ -29,17 +41,19 @@ IntelliJ로 실행한다면 **Active profiles**에 `local`을 입력합니다. S
 
 로컬 Redis 주소는 기본적으로 `redis://127.0.0.1:6379`이며 `AUTH_REDIS_URL`로 바꿀 수 있습니다. `dev`, `staging`, `prod`에서는 `AUTH_REDIS_URL`을 지정합니다.
 
-Flyway V2는 `auth_sample_users`를 `accounts`로 바꾸고 기존 회원 행을 보존합니다. V3은 `auth_login_history`를 생성하고, V4는 Supabase 사용자 ID를 연결하는 컬럼을 추가합니다. [DB 스키마와 테이블 준비](../README.md#db-스키마와-테이블-준비)
+Flyway V2는 `auth_sample_users`를 `accounts`로 바꾸고 기존 회원 행을 보존합니다. V3은 `auth_login_history`를 생성하고, V4는 Supabase 사용자 ID를 연결합니다. V5는 Supabase 이메일과 로그인 제공자를 저장하고 V6는 Spring 비밀번호 확인 시각을 추가합니다. [DB 스키마와 테이블 준비](../README.md#db-스키마와-테이블-준비)
 
 ## API 호출 순서
 
-모든 경로 앞에 `/api/v1`이 붙습니다. `GET /me`는 두 모드에서 지원합니다. 나머지 경로는 Spring 모드에서 사용합니다. 요청 본문은 JSON입니다.
+모든 경로 앞에 `/api/v1`이 붙습니다. `GET /me`와 `POST /auth/email-availability`는 두 모드에서 지원합니다. `POST /auth/supabase/login`과 `PUT /me/spring-password`는 Supabase 모드에서 지원합니다. 나머지 인증 경로는 Spring 모드에서 사용합니다. 요청 본문은 JSON입니다.
 
 | 메서드와 경로 | 요청 | 성공 응답 |
 | --- | --- | --- |
 | POST `/auth/email-availability` | `{"email":"member@example.com"}` | 200, `{"available":true}` |
 | POST `/users/nickname-availability` | `{"nickname":"기도모아"}` | 200, `{"available":true}` |
 | POST `/auth/signup` | `email`, `nickname`, `password` | 201, `id`(숫자)·`email`·`nickname` |
+| POST `/auth/supabase/login` | `email`, `password` | 200, Supabase 세션 필드 및 `spring_credential_status` |
+| PUT `/me/spring-password` | Supabase Bearer 토큰 및 SNS 계정의 새 `password` | 204 |
 | POST `/auth/login` | `email`, `password` | 200, `accessToken`, `refreshToken`, `tokenType`, `expiresIn`(초) |
 | GET `/me` | `Authorization: Bearer <accessToken>` | 200, `id`(숫자)·`email`·`nickname` |
 | POST `/auth/refresh` | `{"refreshToken":"..."}` | 200, 새 토큰 쌍 |

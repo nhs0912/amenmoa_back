@@ -25,6 +25,7 @@ amenmoa:
   auth:
     mode: ${AUTH_MODE:supabase}
     supabase-url: ${SUPABASE_URL:}
+    supabase-secret-key: ${SUPABASE_SECRET_KEY:}
     issuer: urn:amenmoa:auth
     audience: amenmoa-api
     # 환경마다 다른 서명 키를 환경변수로 주입합니다.

@@ -3,6 +3,7 @@ package com.moa.amenmoa.api.domain.auth.exception
 import com.moa.amenmoa.api.domain.auth.controller.AuthController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
+import com.moa.amenmoa.api.domain.auth.controller.SupabasePasswordLoginController
 import com.moa.amenmoa.api.global.response.ErrorResponse
 import org.springframework.dao.QueryTimeoutException
 import org.springframework.data.redis.RedisConnectionFailureException
@@ -13,7 +14,12 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 
 @RestControllerAdvice(
-    assignableTypes = [AuthController::class, SupabaseAccountController::class, SupabaseSpringPasswordController::class],
+    assignableTypes = [
+        AuthController::class,
+        SupabaseAccountController::class,
+        SupabaseSpringPasswordController::class,
+        SupabasePasswordLoginController::class,
+    ],
 )
 class AuthExceptionHandler {
     @ExceptionHandler(AccountException::class)
@@ -23,8 +29,13 @@ class AuthExceptionHandler {
                 HttpStatus.BAD_REQUEST
             AccountFailure.EMAIL_TAKEN, AccountFailure.NICKNAME_TAKEN -> HttpStatus.CONFLICT
             AccountFailure.INVALID_CREDENTIALS -> HttpStatus.UNAUTHORIZED
+            AccountFailure.EMAIL_NOT_CONFIRMED,
+            AccountFailure.USE_EMAIL_PASSWORD_SIGN_IN,
+            AccountFailure.SUPABASE_MFA_ENABLED,
             AccountFailure.SUPABASE_REAUTHENTICATION_REQUIRED,
             AccountFailure.SUPABASE_VERIFIED_EMAIL_REQUIRED -> HttpStatus.FORBIDDEN
+            AccountFailure.LOGIN_RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS
+            AccountFailure.SUPABASE_LOGIN_UNAVAILABLE,
             AccountFailure.SPRING_PASSWORD_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
         }
         return error(status, exception.failure.name)

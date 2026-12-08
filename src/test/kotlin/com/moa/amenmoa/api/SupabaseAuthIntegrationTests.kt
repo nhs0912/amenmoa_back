@@ -1,5 +1,8 @@
 package com.moa.amenmoa.api
 
+import com.moa.amenmoa.api.domain.auth.exception.AccountException
+import com.moa.amenmoa.api.domain.auth.exception.AccountFailure
+import com.moa.amenmoa.api.domain.auth.service.SupabaseAuthServer
 import com.moa.amenmoa.api.domain.auth.service.SupabaseVerifiedEmail
 import com.moa.amenmoa.api.global.security.createSupabaseJwtDecoder
 import com.nimbusds.jose.JOSEObjectType
@@ -73,6 +76,9 @@ class SupabaseAuthIntegrationTests {
 
     @MockitoBean
     private lateinit var supabaseEmail: SupabaseVerifiedEmail
+
+    @MockitoBean
+    private lateinit var auth: SupabaseAuthServer
 
     private val client = HttpClient.newHttpClient()
 
@@ -159,6 +165,88 @@ class SupabaseAuthIntegrationTests {
         assertEquals(409, conflict.statusCode())
         assertEquals("EMAIL_TAKEN", json.readTree(conflict.body()).path("code").stringValue())
     }
+
+    @Test
+    fun `Supabase 이메일 로그인과 비밀번호 갱신이 기존 MySQL 계정에 연결된다`() {
+        val subject = UUID.randomUUID()
+        val email = "mirror@example.test"
+        val oldPassword = "original-supabase-password"
+        val newPassword = "updated-supabase-password"
+        val me = request("GET", "/me", accessToken(subject, email))
+        val originalId = json.readTree(me.body()).path("id").longValue()
+        val loginPath = "/auth/supabase/login"
+
+        Mockito.`when`(auth.passwordGrant(email, oldPassword))
+            .thenReturn(grantResponse(subject, email, confirmed = false))
+        assertEquals(403, request("POST", loginPath, body = loginBody(email, oldPassword)).statusCode())
+        assertNull(jdbc.queryForObject("SELECT password_hash FROM accounts WHERE id = ?", String::class.java, originalId))
+
+        Mockito.`when`(auth.passwordGrant(email, oldPassword)).thenReturn(grantResponse(subject, email))
+        val original = request("POST", loginPath, body = loginBody(email, oldPassword))
+        assertEquals(200, original.statusCode())
+        assertEquals("no-store", original.headers().firstValue("Cache-Control").orElseThrow())
+        assertEquals("ready", json.readTree(original.body()).path("spring_credential_status").stringValue())
+        val originalHash = jdbc.queryForObject("SELECT password_hash FROM accounts WHERE id = ?", String::class.java, originalId)
+        assertTrue(passwords.matches(oldPassword, originalHash))
+
+        Mockito.`when`(auth.passwordGrant(email, oldPassword))
+            .thenThrow(AccountException(AccountFailure.INVALID_CREDENTIALS))
+        assertEquals(401, request("POST", loginPath, body = loginBody(email, oldPassword)).statusCode())
+        Mockito.`when`(auth.passwordGrant(email, newPassword)).thenReturn(grantResponse(subject, email))
+        assertEquals(200, request("POST", loginPath, body = loginBody(email, newPassword)).statusCode())
+        val updatedHash = jdbc.queryForObject("SELECT password_hash FROM accounts WHERE id = ?", String::class.java, originalId)
+        assertTrue(passwords.matches(newPassword, updatedHash))
+        assertTrue(!passwords.matches(oldPassword, updatedHash))
+
+        Mockito.`when`(auth.passwordGrant(email, newPassword)).thenReturn(grantResponse(subject, email, mfa = true))
+        val withMfa = request("POST", loginPath, body = loginBody(email, newPassword))
+        assertEquals(200, withMfa.statusCode())
+        assertEquals("mfa_enabled", json.readTree(withMfa.body()).path("spring_credential_status").stringValue())
+        assertNull(jdbc.queryForObject("SELECT password_hash FROM accounts WHERE id = ?", String::class.java, originalId))
+    }
+
+    @Test
+    fun `다른 Spring 계정의 이메일이 겹쳐도 Supabase 로그인과 기존 해시를 보존한다`() {
+        val subject = UUID.randomUUID()
+        val email = "collision@example.test"
+        val password = "valid-supabase-password"
+        jdbc.update(
+            "INSERT INTO accounts (email, nickname, nickname_key, password_hash, created_at) " +
+                "VALUES (?, '별도회원', '별도회원', 'original-hash', UTC_TIMESTAMP(6))",
+            email,
+        )
+        val previousEmail = "previous@example.test"
+        Mockito.`when`(auth.passwordGrant(previousEmail, password)).thenReturn(grantResponse(subject, previousEmail))
+        val initial = request("POST", "/auth/supabase/login", body = loginBody(previousEmail, password))
+        assertEquals(200, initial.statusCode())
+        assertEquals("ready", json.readTree(initial.body()).path("spring_credential_status").stringValue())
+
+        Mockito.`when`(auth.passwordGrant(email, password)).thenReturn(grantResponse(subject, email))
+        val response = request("POST", "/auth/supabase/login", body = loginBody(email, password))
+        assertEquals(200, response.statusCode())
+        assertEquals("email_conflict", json.readTree(response.body()).path("spring_credential_status").stringValue())
+        assertEquals("original-hash", jdbc.queryForObject("SELECT password_hash FROM accounts WHERE email = ?", String::class.java, email))
+        assertNull(jdbc.queryForObject("SELECT password_hash FROM accounts WHERE supabase_user_id = ?", String::class.java, subject.toString()))
+    }
+
+    private fun grantResponse(subject: UUID, email: String, confirmed: Boolean = true, mfa: Boolean = false) =
+        json.readTree(json.writeValueAsString(
+            mapOf<String, Any?>(
+                "access_token" to accessToken(subject, email),
+                "refresh_token" to "synthetic-refresh-token",
+                "token_type" to "bearer",
+                "expires_in" to 600,
+                "user" to mapOf<String, Any?>(
+                    "id" to subject.toString(),
+                    "email" to email,
+                    "email_confirmed_at" to Instant.now().toString().takeIf { confirmed },
+                    "factors" to if (mfa) listOf(mapOf("status" to "verified")) else emptyList(),
+                ),
+            ),
+        ))
+
+    private fun loginBody(email: String, password: String) =
+        json.writeValueAsString(mapOf("email" to email, "password" to password))
 
     private fun request(
         method: String,

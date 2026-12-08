@@ -29,6 +29,8 @@ import org.springframework.web.cors.CorsConfigurationSource
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 
 internal const val AUTH_PATH = "/api/v1/auth"
+internal const val SUPABASE_PASSWORD_LOGIN_PATH = "$AUTH_PATH/supabase/login"
+internal const val EMAIL_AVAILABILITY_PATH = "$AUTH_PATH/email-availability"
 internal const val NICKNAME_AVAILABILITY_PATH = "/api/v1/users/nickname-availability"
 internal const val CURRENT_ACCOUNT_PATH = "/api/v1/me"
 internal const val SPRING_PASSWORD_PATH = "$CURRENT_ACCOUNT_PATH/spring-password"
@@ -81,9 +83,15 @@ internal class AuthSecurityConfiguration {
         UrlBasedCorsConfigurationSource().apply {
             registerCorsConfiguration(CURRENT_ACCOUNT_PATH, localAccountCors("GET"))
             registerCorsConfiguration(SPRING_PASSWORD_PATH, localAccountCors("PUT"))
+            registerCorsConfiguration(SUPABASE_PASSWORD_LOGIN_PATH, localAccountCors("POST"))
             listOf("login", "refresh", "logout").forEach { action ->
                 registerCorsConfiguration("$AUTH_PATH/$action", localAccountCors("POST"))
             }
+            registerCorsConfiguration(EMAIL_AVAILABILITY_PATH, CorsConfiguration().apply {
+                allowedOrigins = listOf("http://localhost:3000", "http://127.0.0.1:3000")
+                allowedMethods = listOf("POST")
+                allowedHeaders = listOf("Content-Type")
+            })
         }
 
     private fun localAccountCors(method: String) = CorsConfiguration().apply {
@@ -101,16 +109,17 @@ internal class AuthSecurityConfiguration {
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests { requests ->
                 requests.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                requests.requestMatchers(HttpMethod.POST, EMAIL_AVAILABILITY_PATH).permitAll()
                 if (auth.mode == AuthMode.SPRING) {
                     requests.requestMatchers(
                         HttpMethod.POST,
-                        "$AUTH_PATH/email-availability",
                         NICKNAME_AVAILABILITY_PATH,
                         "$AUTH_PATH/signup",
                         "$AUTH_PATH/login",
                         "$AUTH_PATH/refresh",
                     ).permitAll()
                 } else {
+                    requests.requestMatchers(HttpMethod.POST, SUPABASE_PASSWORD_LOGIN_PATH).permitAll()
                     requests.requestMatchers("$AUTH_PATH/**", NICKNAME_AVAILABILITY_PATH).denyAll()
                 }
                 requests.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
