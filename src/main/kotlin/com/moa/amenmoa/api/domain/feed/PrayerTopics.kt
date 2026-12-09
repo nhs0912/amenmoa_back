@@ -22,6 +22,7 @@ internal data class FeedTopic(
     val body: String,
     val visibility: TopicVisibility,
     val groupName: String?,
+    val groupId: String? = null,
     val createdAt: String,
     val tags: List<String> = emptyList(),
     val reactionCounts: Map<String, Long> = emptyMap(),
@@ -224,7 +225,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer $condition)"
 
         fun topicSelect() = """
-            SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, a.nickname, a.name, a.avatar_version, g.name AS group_name,
+            SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, t.group_id, a.nickname, a.name, a.avatar_version, g.name AS group_name,
                 t.hide_like_count, t.hide_share_count, t.comments_enabled,
                 t.author_id = $viewer AS mine,
                 EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = $viewer AND followed_id = t.author_id) AS author_followed,
@@ -257,6 +258,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 body = row.getString("body"),
                 visibility = TopicVisibility.valueOf(row.getString("visibility")),
                 groupName = row.getString("group_name"),
+                groupId = row.getString("group_id"),
                 createdAt = row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
                 myReaction = row.getString("my_reaction"),
                 commentCount = row.getLong("comment_count"),

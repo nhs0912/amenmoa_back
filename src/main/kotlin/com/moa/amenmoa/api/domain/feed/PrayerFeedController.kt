@@ -259,6 +259,8 @@ internal data class NewTopic(
 
 internal data class TopicEdit(val title: String, val body: String = "", val tags: List<String> = emptyList())
 internal data class TopicSettings(
+    val visibility: TopicVisibility? = null,
+    val groupId: Long? = null,
     val hideLikeCount: Boolean? = null,
     val hideShareCount: Boolean? = null,
     val commentsEnabled: Boolean? = null,

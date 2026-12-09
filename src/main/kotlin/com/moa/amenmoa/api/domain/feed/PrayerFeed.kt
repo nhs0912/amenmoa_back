@@ -68,14 +68,18 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     @Transactional
     fun updateSettings(account: Long, id: Long, settings: TopicSettings): FeedTopic {
         topics.requireOwner(account, id)
+        validateAudience(account, settings.visibility, settings.groupId)
         jdbc.update(
             """
             UPDATE prayer_feed_topics
-            SET hide_like_count = COALESCE(?, hide_like_count),
+            SET visibility = COALESCE(?, visibility),
+                group_id = CASE WHEN ? IS NULL THEN group_id ELSE ? END,
+                hide_like_count = COALESCE(?, hide_like_count),
                 hide_share_count = COALESCE(?, hide_share_count),
                 comments_enabled = COALESCE(?, comments_enabled)
             WHERE id = ?
             """.trimIndent(),
+            settings.visibility?.name, settings.visibility?.name, settings.groupId,
             settings.hideLikeCount, settings.hideShareCount, settings.commentsEnabled, id,
         )
         return topics.byId(account, id)
@@ -94,14 +98,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         val body = normalizedBody(post.body)
         topics.byRequest(account, key)?.let { return it }
         val tags = normalizedTags(post.tags)
-        if (post.visibility == TopicVisibility.GROUP) {
-            val group = post.groupId ?: invalid("공유할 모임을 골라 주세요.")
-            if (!isGroupMember(account, group, lock = true)) {
-                throw FeedFailure(HttpStatus.FORBIDDEN, "가입한 모임에만 공유할 수 있어요.")
-            }
-        } else if (post.groupId != null) {
-            invalid("모임 공유를 선택해 주세요.")
-        }
+        validateAudience(account, post.visibility, post.groupId)
         try {
             jdbc.update(
                 """
@@ -116,6 +113,17 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         val topic = checkNotNull(topics.byRequest(account, key))
         insertTags(topic.id.toLong(), tags)
         return topic.copy(tags = tags.values.toList())
+    }
+
+    private fun validateAudience(account: Long, visibility: TopicVisibility?, groupId: Long?) {
+        if (visibility == TopicVisibility.GROUP) {
+            val group = groupId ?: invalid("공유할 모임을 골라 주세요.")
+            if (!isGroupMember(account, group, lock = true)) {
+                throw FeedFailure(HttpStatus.FORBIDDEN, "가입한 모임에만 공유할 수 있어요.")
+            }
+        } else if (groupId != null) {
+            invalid("모임 공유를 선택해 주세요.")
+        }
     }
 
     private fun isGroupMember(account: Long, group: Long, lock: Boolean = false): Boolean {

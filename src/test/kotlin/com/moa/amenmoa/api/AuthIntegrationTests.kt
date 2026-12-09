@@ -198,6 +198,20 @@ class AuthIntegrationTests {
 		val following = request("GET", "$path/following", 200, token = follower).json()
 		request("DELETE", "$path/following/${following[0].path("id").stringValue()}", 204, token = follower)
 		assertTrue(titles(follower).isEmpty())
+		val target = "$path/${first.path("id").stringValue()}"
+		val settings = "$target/settings"
+		request("PUT", settings, 404, mapOf("visibility" to "PUBLIC"), outsider)
+		request("PUT", settings, 400, mapOf("visibility" to "GROUP"), author)
+		request("PUT", settings, 200, mapOf("visibility" to "PUBLIC"), author)
+		request("GET", target, 200, token = outsider)
+		val groupScope = mapOf("visibility" to "GROUP", "groupId" to groupId)
+		val moved = request("PUT", settings, 200, groupScope, author).json()
+		assertEquals(groupId, moved.path("groupId").stringValue())
+		assertEquals(first.path("id"), moved.path("id"))
+		request("GET", target, 404, token = outsider)
+		assertEquals(2, request("GET", groupFeed, 200, token = author).json().path("items").size())
+		val reverted = request("PUT", settings, 200, mapOf("visibility" to "PRIVATE"), author).json()
+		assertTrue(reverted.path("groupId").isNull)
 	}
 
 	@Test
