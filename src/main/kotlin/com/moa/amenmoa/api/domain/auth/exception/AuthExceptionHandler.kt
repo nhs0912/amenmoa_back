@@ -1,6 +1,7 @@
 package com.moa.amenmoa.api.domain.auth.exception
 
 import com.moa.amenmoa.api.domain.auth.controller.AuthController
+import com.moa.amenmoa.api.domain.auth.controller.AccountProfileController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
 import com.moa.amenmoa.api.domain.auth.controller.SupabasePasswordLoginController
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 @RestControllerAdvice(
     assignableTypes = [
         AuthController::class,
+        AccountProfileController::class,
         SupabaseAccountController::class,
         SupabaseSpringPasswordController::class,
         SupabasePasswordLoginController::class,
