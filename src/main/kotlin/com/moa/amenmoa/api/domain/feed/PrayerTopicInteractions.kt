@@ -83,7 +83,7 @@ internal class PrayerTopicInteractions(
 
     @Transactional
     fun addComment(account: Long, id: Long, request: NewComment): FeedComment {
-        topics.requireVisible(account, id)
+        topics.requireVisible(account, id, commenting = true)
         val body = request.body.trim()
         if (body.codePointCount(0, body.length) !in 1..1000) {
             throw FeedFailure(HttpStatus.BAD_REQUEST, "댓글은 1~1000자로 입력해 주세요.")

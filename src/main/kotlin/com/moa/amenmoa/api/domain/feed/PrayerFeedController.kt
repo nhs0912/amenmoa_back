@@ -60,6 +60,19 @@ internal class PrayerFeedController(
     fun topic(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         feed.topic(account(jwt), id)
 
+    @PutMapping("/{id}")
+    fun edit(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: TopicEdit) =
+        feed.edit(account(jwt), id, request)
+
+    @PutMapping("/{id}/settings")
+    fun updateSettings(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: TopicSettings) =
+        feed.updateSettings(account(jwt), id, request)
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.delete(account(jwt), id)
+
     @GetMapping("/{id}/prayer-participants")
     fun prayerParticipants(
         @AuthenticationPrincipal jwt: Jwt,
@@ -199,6 +212,13 @@ internal class PrayerFeedController(
     @GetMapping("/groups")
     fun groups(@AuthenticationPrincipal jwt: Jwt) = feed.groups(account(jwt))
 
+    @GetMapping("/groups/{id}/topics")
+    fun groupTopics(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestParam(required = false) before: Long?,
+    ) = feed.groupTopics(account(jwt), id, before)
+
     @PostMapping("/groups")
     @ResponseStatus(HttpStatus.CREATED)
     fun createGroup(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: NewGroup) =
@@ -221,7 +241,7 @@ internal class PrayerFeedController(
 
 internal class FeedFailure(val status: HttpStatus, override val message: String) : RuntimeException(message)
 
-internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED }
+internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED, LIKED }
 internal enum class TopicVisibility { PRIVATE, FOLLOWERS, GROUP, PUBLIC }
 internal data class FollowRequest(val nickname: String)
 internal data class JoinRequest(val inviteCode: String)
@@ -235,4 +255,11 @@ internal data class NewTopic(
     val visibility: TopicVisibility,
     val groupId: Long? = null,
     val tags: List<String> = emptyList(),
+)
+
+internal data class TopicEdit(val title: String, val body: String = "", val tags: List<String> = emptyList())
+internal data class TopicSettings(
+    val hideLikeCount: Boolean? = null,
+    val hideShareCount: Boolean? = null,
+    val commentsEnabled: Boolean? = null,
 )

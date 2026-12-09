@@ -1,0 +1,4 @@
+ALTER TABLE prayer_feed_topics
+    ADD COLUMN hide_like_count BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN hide_share_count BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN comments_enabled BOOLEAN NOT NULL DEFAULT TRUE;

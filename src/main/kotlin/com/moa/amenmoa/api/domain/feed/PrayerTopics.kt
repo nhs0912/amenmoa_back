@@ -33,6 +33,9 @@ internal data class FeedTopic(
     val repostedBy: String?,
     val prayerParticipantCount: Long = 0,
     val prayerSeconds: Long = 0,
+    val hideLikeCount: Boolean = false,
+    val hideShareCount: Boolean = false,
+    val commentsEnabled: Boolean = true,
 )
 
 @Repository
@@ -44,6 +47,8 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             FeedSource.GROUPS -> groupAccess(viewer)
             FeedSource.MINE -> "t.author_id = $viewer"
             FeedSource.SAVED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_bookmarks")}"
+            FeedSource.LIKED -> "(${accessFor(viewer)}) AND " +
+                hasInteraction("prayer_topic_reactions", "AND i.reaction_code = 'HEART'")
             FeedSource.REPOSTED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_reposts")}"
         }
         return page(account, before, scope)
@@ -51,6 +56,17 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
 
     fun memberTopics(account: Long, author: Long, before: Long?): FeedPage =
         page(account, before, "t.author_id = ? AND (${accessFor(viewer)})", author)
+
+    fun groupTopics(account: Long, group: Long, before: Long?): FeedPage =
+        page(account, before, "t.group_id = ? AND ${groupAccess(viewer)}", group)
+
+    fun requireOwner(account: Long, id: Long) {
+        val owned = jdbc.query(
+            "SELECT id FROM prayer_feed_topics WHERE id = ? AND author_id = ? FOR UPDATE",
+            { _, _ -> true }, id, account,
+        ).isNotEmpty()
+        if (!owned) inaccessible()
+    }
 
     private fun page(account: Long, before: Long?, scope: String, vararg filters: Any): FeedPage {
         val rows = jdbc.query(
@@ -108,19 +124,19 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
      * Mutations hold the permission row while writing, so leaving a group or
      * unfollowing cannot invalidate access between the check and the write.
      */
-    fun requireVisible(account: Long, id: Long): TopicVisibility {
+    fun requireVisible(account: Long, id: Long, commenting: Boolean = false): TopicVisibility {
         val topic = jdbc.query(
-            "SELECT author_id, visibility, group_id FROM prayer_feed_topics WHERE id = ? FOR SHARE",
+            "SELECT author_id, visibility, group_id, comments_enabled FROM prayer_feed_topics WHERE id = ? FOR SHARE",
             { row, _ ->
                 TopicAccess(
                     row.getLong("author_id"),
                     TopicVisibility.valueOf(row.getString("visibility")),
                     row.getLong("group_id"),
+                    row.getBoolean("comments_enabled"),
                 )
             }, id,
         ).firstOrNull() ?: inaccessible()
-        if (topic.author == account) return topic.visibility
-        val allowed = when (topic.visibility) {
+        val allowed = topic.author == account || when (topic.visibility) {
             TopicVisibility.PRIVATE -> false
             TopicVisibility.PUBLIC -> true
             TopicVisibility.FOLLOWERS -> jdbc.query(
@@ -133,6 +149,9 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             ).isNotEmpty()
         }
         if (!allowed) inaccessible()
+        if (commenting && !topic.commentsEnabled) {
+            throw FeedFailure(HttpStatus.CONFLICT, "댓글이 꺼져 있어요.")
+        }
         return topic.visibility
     }
 
@@ -166,14 +185,19 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             val prayer = prayers[topic.id]
             topic.copy(
                 tags = tags[topic.id].orEmpty(),
-                reactionCounts = reactions[topic.id].orEmpty().toMap(),
+                reactionCounts = if (topic.hideLikeCount) emptyMap() else reactions[topic.id].orEmpty().toMap(),
                 prayerParticipantCount = prayer?.first ?: 0,
                 prayerSeconds = prayer?.second ?: 0,
             )
         }
     }
 
-    private data class TopicAccess(val author: Long, val visibility: TopicVisibility, val group: Long)
+    private data class TopicAccess(
+        val author: Long,
+        val visibility: TopicVisibility,
+        val group: Long,
+        val commentsEnabled: Boolean,
+    )
 
     private companion object {
         const val pageSize = 20
@@ -196,16 +220,18 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         fun accessFor(account: String) =
             "t.author_id = $account OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${groupAccess(account)}"
 
-        fun hasInteraction(table: String) =
-            "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer)"
+        fun hasInteraction(table: String, condition: String = "") =
+            "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer $condition)"
 
         fun topicSelect() = """
             SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, a.nickname, a.name, a.avatar_version, g.name AS group_name,
+                t.hide_like_count, t.hide_share_count, t.comments_enabled,
                 t.author_id = $viewer AS mine,
                 EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = $viewer AND followed_id = t.author_id) AS author_followed,
                 (SELECT reaction_code FROM prayer_topic_reactions WHERE topic_id = t.id AND account_id = $viewer) AS my_reaction,
                 (SELECT COUNT(*) FROM prayer_topic_comments WHERE topic_id = t.id) AS comment_count,
-                (SELECT COUNT(*) FROM prayer_topic_reposts WHERE topic_id = t.id) AS repost_count,
+                CASE WHEN t.hide_share_count THEN 0 ELSE
+                    (SELECT COUNT(*) FROM prayer_topic_reposts WHERE topic_id = t.id) END AS repost_count,
                 ${hasInteraction("prayer_topic_reposts")} AS reposted,
                 ${hasInteraction("prayer_topic_bookmarks")} AS saved,
                 (SELECT ra.nickname FROM prayer_topic_reposts rr
@@ -238,6 +264,9 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 reposted = row.getBoolean("reposted"),
                 saved = row.getBoolean("saved"),
                 repostedBy = row.getString("reposted_by"),
+                hideLikeCount = row.getBoolean("hide_like_count"),
+                hideShareCount = row.getBoolean("hide_share_count"),
+                commentsEnabled = row.getBoolean("comments_enabled"),
             )
         }
     }

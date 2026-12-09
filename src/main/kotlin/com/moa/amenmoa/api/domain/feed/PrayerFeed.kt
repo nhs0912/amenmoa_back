@@ -45,21 +45,60 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     fun prayerParticipants(account: Long, topic: Long, before: Long?): PrayerParticipantPage =
         topics.prayerParticipants(account, topic, before)
 
+    @Transactional(readOnly = true)
+    fun groupTopics(account: Long, group: Long, before: Long?): FeedPage {
+        if (!isGroupMember(account, group)) {
+            throw FeedFailure(HttpStatus.NOT_FOUND, "가입한 모임을 찾을 수 없어요.")
+        }
+        return topics.groupTopics(account, group, before)
+    }
+
+    @Transactional
+    fun edit(account: Long, id: Long, post: TopicEdit): FeedTopic {
+        topics.requireOwner(account, id)
+        val title = requiredText(post.title, 120, "기도제목은 1~120자로 입력해 주세요.")
+        val body = normalizedBody(post.body)
+        val tags = normalizedTags(post.tags)
+        jdbc.update("UPDATE prayer_feed_topics SET title = ?, body = ? WHERE id = ?", title, body, id)
+        jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
+        insertTags(id, tags)
+        return topics.byId(account, id)
+    }
+
+    @Transactional
+    fun updateSettings(account: Long, id: Long, settings: TopicSettings): FeedTopic {
+        topics.requireOwner(account, id)
+        jdbc.update(
+            """
+            UPDATE prayer_feed_topics
+            SET hide_like_count = COALESCE(?, hide_like_count),
+                hide_share_count = COALESCE(?, hide_share_count),
+                comments_enabled = COALESCE(?, comments_enabled)
+            WHERE id = ?
+            """.trimIndent(),
+            settings.hideLikeCount, settings.hideShareCount, settings.commentsEnabled, id,
+        )
+        return topics.byId(account, id)
+    }
+
+    @Transactional
+    fun delete(account: Long, id: Long) {
+        topics.requireOwner(account, id)
+        jdbc.update("DELETE FROM prayer_feed_topics WHERE id = ?", id)
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun publish(account: Long, post: NewTopic): FeedTopic {
         val key = post.requestId.toString()
         val title = requiredText(post.title, 120, "기도제목은 1~120자로 입력해 주세요.")
-        val body = post.body.trim()
-        if (body.length > 3000) invalid("내용은 3000자까지 입력할 수 있어요.")
+        val body = normalizedBody(post.body)
         topics.byRequest(account, key)?.let { return it }
         val tags = normalizedTags(post.tags)
         if (post.visibility == TopicVisibility.GROUP) {
             val group = post.groupId ?: invalid("공유할 모임을 골라 주세요.")
-            val member = jdbc.query(
-                "SELECT group_id FROM prayer_group_members WHERE account_id = ? AND group_id = ? FOR SHARE",
-                { row, _ -> row.getLong(1) }, account, group,
-            ).isNotEmpty()
-            if (!member) throw FeedFailure(HttpStatus.FORBIDDEN, "가입한 모임에만 공유할 수 있어요.")
+            if (!isGroupMember(account, group, lock = true)) {
+                throw FeedFailure(HttpStatus.FORBIDDEN, "가입한 모임에만 공유할 수 있어요.")
+            }
         } else if (post.groupId != null) {
             invalid("모임 공유를 선택해 주세요.")
         }
@@ -75,13 +114,22 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
             return checkNotNull(topics.byRequest(account, key))
         }
         val topic = checkNotNull(topics.byRequest(account, key))
+        insertTags(topic.id.toLong(), tags)
+        return topic.copy(tags = tags.values.toList())
+    }
+
+    private fun isGroupMember(account: Long, group: Long, lock: Boolean = false): Boolean {
+        val sql = "SELECT 1 FROM prayer_group_members WHERE account_id = ? AND group_id = ?"
+        return jdbc.query(if (lock) "$sql FOR SHARE" else sql, { _, _ -> true }, account, group).isNotEmpty()
+    }
+
+    private fun insertTags(id: Long, tags: Map<String, String>) {
         if (tags.isNotEmpty()) {
             jdbc.batchUpdate(
                 "INSERT INTO prayer_topic_tags (topic_id, tag_key, tag_label, position) VALUES (?, ?, ?, ?)",
-                tags.entries.mapIndexed { index, (tagKey, label) -> arrayOf<Any>(topic.id.toLong(), tagKey, label, index) },
+                tags.entries.mapIndexed { index, (tagKey, label) -> arrayOf<Any>(id, tagKey, label, index) },
             )
         }
-        return topic.copy(tags = tags.values.toList())
     }
 
     fun following(account: Long): List<FollowedPerson> = jdbc.query(
@@ -226,6 +274,10 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
             """.trimIndent(),
             account, group,
         )
+    }
+
+    private fun normalizedBody(body: String): String = body.trim().also {
+        if (it.length > 3000) invalid("내용은 3000자까지 입력할 수 있어요.")
     }
 
     private fun normalizedTags(input: List<String>): Map<String, String> {
