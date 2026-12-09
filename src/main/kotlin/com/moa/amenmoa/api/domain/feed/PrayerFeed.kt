@@ -2,69 +2,34 @@ package com.moa.amenmoa.api.domain.feed
 
 import com.moa.amenmoa.api.domain.auth.exception.AccountException
 import com.moa.amenmoa.api.domain.auth.service.normalizeNickname
+import org.springframework.dao.DuplicateKeyException
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
-import java.time.LocalDateTime
-import java.time.ZoneOffset
+import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 
-internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
-internal data class FeedTopic(
-    val id: String,
-    val author: String,
-    val mine: Boolean,
-    val title: String,
-    val body: String,
-    val visibility: TopicVisibility,
-    val groupName: String?,
-    val createdAt: String,
-)
 internal data class FollowedPerson(val id: String, val nickname: String)
 internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?)
 
 @Service
-internal class PrayerFeed(private val jdbc: JdbcTemplate) {
-    fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage {
-        val own = "t.author_id = ?"
-        val following = """
-            (t.visibility = 'FOLLOWERS' AND EXISTS (
-                SELECT 1 FROM prayer_follows f WHERE f.follower_id = ? AND f.followed_id = t.author_id
-            ))
-        """.trimIndent()
-        val groups = """
-            (t.visibility = 'GROUP' AND EXISTS (
-                SELECT 1 FROM prayer_group_members m WHERE m.account_id = ? AND m.group_id = t.group_id
-            ))
-        """.trimIndent()
-        val (scope, viewers) = when (source) {
-            FeedSource.ALL -> "($own OR $following OR $groups)" to listOf(account, account, account)
-            FeedSource.FOLLOWING -> following to listOf(account)
-            FeedSource.GROUPS -> groups to listOf(account)
-            FeedSource.MINE -> own to listOf(account)
-        }
-        val rows = jdbc.query(
-            """
-            $topicSelect
-            WHERE t.id < ? AND $scope
-            ORDER BY t.id DESC LIMIT ?
-            """.trimIndent(),
-            topicMapper(account), before ?: Long.MAX_VALUE, *viewers.toTypedArray(), pageSize + 1,
-        )
-        val page = rows.take(pageSize)
-        return FeedPage(page, if (rows.size > pageSize) page.last().id else null)
-    }
+internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: PrayerTopics) {
+    @Transactional(readOnly = true)
+    fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage =
+        topics.timeline(account, source, before)
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     fun publish(account: Long, post: NewTopic): FeedTopic {
         val key = post.requestId.toString()
         val title = requiredText(post.title, 120, "기도제목은 1~120자로 입력해 주세요.")
         val body = post.body.trim()
         if (body.length > 3000) invalid("내용은 3000자까지 입력할 수 있어요.")
-        existingTopic(account, key)?.let { return it }
+        topics.byRequest(account, key)?.let { return it }
+        val tags = normalizedTags(post.tags)
         if (post.visibility == TopicVisibility.GROUP) {
             val group = post.groupId ?: invalid("공유할 모임을 골라 주세요.")
             val member = jdbc.query(
@@ -75,15 +40,25 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate) {
         } else if (post.groupId != null) {
             invalid("모임 공유를 선택해 주세요.")
         }
-        jdbc.update(
-            """
-            INSERT INTO prayer_feed_topics (author_id, request_id, title, body, visibility, group_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
-            ON DUPLICATE KEY UPDATE id = id
-            """.trimIndent(),
-            account, key, title, body, post.visibility.name, post.groupId,
-        )
-        return checkNotNull(existingTopic(account, key, lock = true))
+        try {
+            jdbc.update(
+                """
+                INSERT INTO prayer_feed_topics (author_id, request_id, title, body, visibility, group_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                """.trimIndent(),
+                account, key, title, body, post.visibility.name, post.groupId,
+            )
+        } catch (_: DuplicateKeyException) {
+            return checkNotNull(topics.byRequest(account, key))
+        }
+        val topic = checkNotNull(topics.byRequest(account, key))
+        if (tags.isNotEmpty()) {
+            jdbc.batchUpdate(
+                "INSERT INTO prayer_topic_tags (topic_id, tag_key, tag_label, position) VALUES (?, ?, ?, ?)",
+                tags.entries.mapIndexed { index, (tagKey, label) -> arrayOf<Any>(topic.id.toLong(), tagKey, label, index) },
+            )
+        }
+        return topic.copy(tags = tags.values.toList())
     }
 
     fun following(account: Long): List<FollowedPerson> = jdbc.query(
@@ -183,22 +158,17 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate) {
         )
     }
 
-    private fun existingTopic(account: Long, key: String, lock: Boolean = false): FeedTopic? = jdbc.query(
-        "$topicSelect WHERE t.author_id = ? AND t.request_id = ?" + if (lock) " FOR UPDATE" else "",
-        topicMapper(account), account, key,
-    ).firstOrNull()
-
-    private fun topicMapper(account: Long) = RowMapper { row, _ ->
-        FeedTopic(
-            row.getString("id"),
-            row.getString("nickname"),
-            row.getLong("author_id") == account,
-            row.getString("title"),
-            row.getString("body"),
-            TopicVisibility.valueOf(row.getString("visibility")),
-            row.getString("group_name"),
-            row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
-        )
+    private fun normalizedTags(input: List<String>): Map<String, String> {
+        if (input.size > 10) invalid("태그는 최대 10개까지 입력해 주세요.")
+        val tags = linkedMapOf<String, String>()
+        for (value in input) {
+            val label = Normalizer.normalize(value.trim().removePrefix("#"), Normalizer.Form.NFC)
+            if (label.codePointCount(0, label.length) !in 1..30 || !tagCharacters.matches(label)) {
+                invalid("태그는 문자, 숫자, 밑줄, 하이픈을 사용해 1~30자로 입력해 주세요.")
+            }
+            tags.putIfAbsent(label.lowercase(Locale.ROOT), label)
+        }
+        return tags
     }
 
     private fun requiredText(value: String, maxLength: Int, message: String): String =
@@ -207,12 +177,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate) {
     private fun invalid(message: String): Nothing = throw FeedFailure(HttpStatus.BAD_REQUEST, message)
 
     private companion object {
-        const val pageSize = 20
-        const val topicSelect = """
-            SELECT t.id, t.author_id, t.title, t.body, t.visibility, t.created_at, a.nickname, g.name AS group_name
-            FROM prayer_feed_topics t JOIN accounts a ON a.id = t.author_id
-            LEFT JOIN prayer_groups g ON g.id = t.group_id
-        """
+        val tagCharacters = Regex("[\\p{L}\\p{M}\\p{N}_-]+")
         val groupMapper = RowMapper { row, _ ->
             FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"))
         }

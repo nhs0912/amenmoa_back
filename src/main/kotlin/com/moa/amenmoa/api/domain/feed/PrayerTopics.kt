@@ -1,0 +1,191 @@
+package com.moa.amenmoa.api.domain.feed
+
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.RowMapper
+import org.springframework.stereotype.Repository
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+
+internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
+internal data class FeedTopic(
+    val id: String,
+    val author: String,
+    val mine: Boolean,
+    val title: String,
+    val body: String,
+    val visibility: TopicVisibility,
+    val groupName: String?,
+    val createdAt: String,
+    val tags: List<String> = emptyList(),
+    val reactionCounts: Map<String, Long> = emptyMap(),
+    val myReaction: String?,
+    val commentCount: Long,
+    val repostCount: Long,
+    val reposted: Boolean,
+    val saved: Boolean,
+    val repostedBy: String?,
+)
+
+@Repository
+internal class PrayerTopics(private val jdbc: JdbcTemplate) {
+    fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage {
+        val scope = when (source) {
+            FeedSource.ALL -> accessFor(viewer)
+            FeedSource.FOLLOWING -> followerAccess(viewer)
+            FeedSource.GROUPS -> groupAccess(viewer)
+            FeedSource.MINE -> "t.author_id = $viewer"
+            FeedSource.SAVED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_bookmarks")}"
+            FeedSource.REPOSTED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_reposts")}"
+        }
+        val rows = jdbc.query(
+            """
+            ${topicSelect()}
+            WHERE t.id < ? AND ($scope)
+            ORDER BY t.id DESC LIMIT ?
+            """.trimIndent(),
+            topicMapper, account, before ?: Long.MAX_VALUE, pageSize + 1,
+        )
+        val page = withDetails(rows.take(pageSize))
+        return FeedPage(page, if (rows.size > pageSize) page.last().id else null)
+    }
+
+    fun byRequest(account: Long, key: String): FeedTopic? =
+        withDetails(jdbc.query(
+            "${topicSelect()} WHERE t.author_id = $viewer AND t.request_id = ?",
+            topicMapper, account, key,
+        )).firstOrNull()
+
+    fun byId(account: Long, id: Long): FeedTopic = withDetails(jdbc.query(
+        "${topicSelect()} WHERE t.id = ? AND (${accessFor(viewer)})",
+        topicMapper, account, id,
+    )).firstOrNull() ?: inaccessible()
+
+    fun requireReadable(account: Long, id: Long) {
+        val visible = jdbc.query(
+            """
+            SELECT t.id FROM prayer_feed_topics t CROSS JOIN (SELECT CAST(? AS SIGNED) AS account_id) viewer
+            WHERE t.id = ? AND (${accessFor(viewer)})
+            """.trimIndent(),
+            { _, _ -> true }, account, id,
+        ).isNotEmpty()
+        if (!visible) inaccessible()
+    }
+
+    /**
+     * Mutations hold the permission row while writing, so leaving a group or
+     * unfollowing cannot invalidate access between the check and the write.
+     */
+    fun requireVisible(account: Long, id: Long): TopicVisibility {
+        val topic = jdbc.query(
+            "SELECT author_id, visibility, group_id FROM prayer_feed_topics WHERE id = ? FOR SHARE",
+            { row, _ ->
+                TopicAccess(
+                    row.getLong("author_id"),
+                    TopicVisibility.valueOf(row.getString("visibility")),
+                    row.getLong("group_id"),
+                )
+            }, id,
+        ).firstOrNull() ?: inaccessible()
+        if (topic.author == account) return topic.visibility
+        val allowed = when (topic.visibility) {
+            TopicVisibility.PRIVATE -> false
+            TopicVisibility.FOLLOWERS -> jdbc.query(
+                "SELECT 1 FROM prayer_follows WHERE follower_id = ? AND followed_id = ? FOR SHARE",
+                { _, _ -> true }, account, topic.author,
+            ).isNotEmpty()
+            TopicVisibility.GROUP -> jdbc.query(
+                "SELECT 1 FROM prayer_group_members WHERE account_id = ? AND group_id = ? FOR SHARE",
+                { _, _ -> true }, account, topic.group,
+            ).isNotEmpty()
+        }
+        if (!allowed) inaccessible()
+        return topic.visibility
+    }
+
+    private fun withDetails(rows: List<FeedTopic>): List<FeedTopic> {
+        if (rows.isEmpty()) return rows
+        val ids = rows.map { it.id.toLong() }.toTypedArray()
+        val placeholders = ids.joinToString(", ") { "?" }
+        val tags = jdbc.query(
+            "SELECT topic_id, tag_label FROM prayer_topic_tags WHERE topic_id IN ($placeholders) ORDER BY position",
+            { row, _ -> row.getString("topic_id") to row.getString("tag_label") }, *ids,
+        ).groupBy({ it.first }, { it.second })
+        val reactions = jdbc.query(
+            """
+            SELECT topic_id, reaction_code, COUNT(*) AS total
+            FROM prayer_topic_reactions WHERE topic_id IN ($placeholders)
+            GROUP BY topic_id, reaction_code
+            """.trimIndent(),
+            { row, _ -> row.getString("topic_id") to (row.getString("reaction_code") to row.getLong("total")) },
+            *ids,
+        ).groupBy({ it.first }, { it.second })
+        return rows.map { topic ->
+            topic.copy(tags = tags[topic.id].orEmpty(), reactionCounts = reactions[topic.id].orEmpty().toMap())
+        }
+    }
+
+    private data class TopicAccess(val author: Long, val visibility: TopicVisibility, val group: Long)
+
+    private companion object {
+        const val pageSize = 20
+        const val viewer = "viewer.account_id"
+
+        fun inaccessible(): Nothing = throw FeedFailure(HttpStatus.NOT_FOUND, "기도제목을 찾을 수 없어요.")
+
+        fun followerAccess(account: String) = """
+            (t.visibility = 'FOLLOWERS' AND EXISTS (
+                SELECT 1 FROM prayer_follows f WHERE f.follower_id = $account AND f.followed_id = t.author_id
+            ))
+        """.trimIndent()
+
+        fun groupAccess(account: String) = """
+            (t.visibility = 'GROUP' AND EXISTS (
+                SELECT 1 FROM prayer_group_members m WHERE m.account_id = $account AND m.group_id = t.group_id
+            ))
+        """.trimIndent()
+
+        fun accessFor(account: String) =
+            "t.author_id = $account OR ${followerAccess(account)} OR ${groupAccess(account)}"
+
+        fun hasInteraction(table: String) =
+            "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer)"
+
+        fun topicSelect() = """
+            SELECT t.id, t.title, t.body, t.visibility, t.created_at, a.nickname, g.name AS group_name,
+                t.author_id = $viewer AS mine,
+                (SELECT reaction_code FROM prayer_topic_reactions WHERE topic_id = t.id AND account_id = $viewer) AS my_reaction,
+                (SELECT COUNT(*) FROM prayer_topic_comments WHERE topic_id = t.id) AS comment_count,
+                (SELECT COUNT(*) FROM prayer_topic_reposts WHERE topic_id = t.id) AS repost_count,
+                ${hasInteraction("prayer_topic_reposts")} AS reposted,
+                ${hasInteraction("prayer_topic_bookmarks")} AS saved,
+                (SELECT ra.nickname FROM prayer_topic_reposts rr
+                    JOIN prayer_follows rf ON rf.followed_id = rr.account_id
+                    JOIN accounts ra ON ra.id = rr.account_id
+                    WHERE rr.topic_id = t.id AND rf.follower_id = $viewer AND (${accessFor("rr.account_id")})
+                    ORDER BY rr.created_at DESC, rr.account_id DESC LIMIT 1) AS reposted_by
+            FROM prayer_feed_topics t JOIN accounts a ON a.id = t.author_id
+            CROSS JOIN (SELECT CAST(? AS SIGNED) AS account_id) viewer
+            LEFT JOIN prayer_groups g ON g.id = t.group_id
+        """.trimIndent()
+
+        val topicMapper = RowMapper { row, _ ->
+            FeedTopic(
+                id = row.getString("id"),
+                author = row.getString("nickname"),
+                mine = row.getBoolean("mine"),
+                title = row.getString("title"),
+                body = row.getString("body"),
+                visibility = TopicVisibility.valueOf(row.getString("visibility")),
+                groupName = row.getString("group_name"),
+                createdAt = row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
+                myReaction = row.getString("my_reaction"),
+                commentCount = row.getLong("comment_count"),
+                repostCount = row.getLong("repost_count"),
+                reposted = row.getBoolean("reposted"),
+                saved = row.getBoolean("saved"),
+                repostedBy = row.getString("reposted_by"),
+            )
+        }
+    }
+}

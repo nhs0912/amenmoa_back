@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
@@ -26,6 +27,7 @@ internal const val PRAYER_FEED_PATH = "/api/v1/prayer-feed"
 @RequestMapping(PRAYER_FEED_PATH)
 internal class PrayerFeedController(
     private val feed: PrayerFeed,
+    private val interactions: PrayerTopicInteractions,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
@@ -49,6 +51,50 @@ internal class PrayerFeedController(
     @ResponseStatus(HttpStatus.CREATED)
     fun publish(@AuthenticationPrincipal jwt: Jwt, @RequestBody post: NewTopic) =
         feed.publish(account(jwt), post)
+
+    @PutMapping("/{id}/reaction")
+    fun react(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewReaction) =
+        interactions.react(account(jwt), id, request.type)
+
+    @DeleteMapping("/{id}/reaction")
+    fun removeReaction(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        interactions.react(account(jwt), id, null)
+
+    @PutMapping("/{id}/repost")
+    fun repost(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        interactions.repost(account(jwt), id, enabled = true)
+
+    @DeleteMapping("/{id}/repost")
+    fun removeRepost(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        interactions.repost(account(jwt), id, enabled = false)
+
+    @PutMapping("/{id}/bookmark")
+    fun bookmark(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        interactions.bookmark(account(jwt), id, enabled = true)
+
+    @DeleteMapping("/{id}/bookmark")
+    fun removeBookmark(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        interactions.bookmark(account(jwt), id, enabled = false)
+
+    @GetMapping("/{id}/comments")
+    fun comments(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestParam(required = false) before: Long?,
+    ) = interactions.comments(account(jwt), id, before)
+
+    @PostMapping("/{id}/comments")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun comment(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewComment) =
+        interactions.addComment(account(jwt), id, request)
+
+    @DeleteMapping("/{id}/comments/{commentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun deleteComment(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @PathVariable commentId: Long,
+    ) = interactions.deleteComment(account(jwt), id, commentId)
 
     @GetMapping("/following")
     fun following(@AuthenticationPrincipal jwt: Jwt) = feed.following(account(jwt))
@@ -88,15 +134,18 @@ internal class PrayerFeedController(
 
 internal class FeedFailure(val status: HttpStatus, override val message: String) : RuntimeException(message)
 
-internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE }
+internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED }
 internal enum class TopicVisibility { PRIVATE, FOLLOWERS, GROUP }
 internal data class FollowRequest(val nickname: String)
 internal data class JoinRequest(val inviteCode: String)
 internal data class NewGroup(val requestId: UUID, val name: String)
+internal data class NewReaction(val type: String)
+internal data class NewComment(val requestId: UUID, val body: String)
 internal data class NewTopic(
     val requestId: UUID,
     val title: String,
     val body: String = "",
     val visibility: TopicVisibility,
     val groupId: Long? = null,
+    val tags: List<String> = emptyList(),
 )

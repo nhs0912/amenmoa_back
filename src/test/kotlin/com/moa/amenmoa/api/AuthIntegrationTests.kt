@@ -192,6 +192,75 @@ class AuthIntegrationTests {
 		assertTrue(titles(follower).isEmpty())
 	}
 
+	@Test
+	fun `기도제목의 반응 댓글 리포스트 저장 태그는 공개 범위를 지킨다`() {
+		fun user(nickname: String): String {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "interactions-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			return request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+		}
+		val author = user("기도제목주인")
+		val reader = user("기도제목친구")
+		val outsider = user("기도제목방문자")
+		val feed = "/prayer-feed"
+		request("POST", "$feed/following", 204, mapOf("nickname" to "기도제목주인"), reader)
+		request("POST", "$feed/following", 204, mapOf("nickname" to "기도제목친구"), outsider)
+		request("POST", "$feed/following", 204, mapOf("nickname" to "기도제목친구"), author)
+
+		val post = mapOf(
+			"requestId" to UUID.randomUUID().toString(),
+			"title" to "감사와 평안",
+			"visibility" to "FOLLOWERS",
+			"tags" to listOf("#감사", "Peace", "#peace"),
+		)
+		val topic = request("POST", feed, 201, post, author).json()
+		val topicId = topic.path("id").stringValue()
+		val target = "$feed/$topicId"
+		assertEquals(listOf("감사", "Peace"), List(topic.path("tags").size()) { topic.path("tags")[it].stringValue() })
+		val retry = request("POST", feed, 201, post + ("tags" to listOf("새태그")), author).json()
+		assertEquals(topic.path("tags"), retry.path("tags"))
+
+		val reaction = mapOf("type" to "HEART")
+		request("PUT", "$target/reaction", 401, reaction)
+		request("PUT", "$target/reaction", 404, reaction, outsider)
+		request("PUT", "$target/reaction", 400, mapOf("type" to "PRAY"), reader)
+		repeat(2) {
+			val liked = request("PUT", "$target/reaction", 200, reaction, reader).json()
+			assertEquals("HEART", liked.path("myReaction").stringValue())
+			assertEquals(1L, liked.path("reactionCounts").path("HEART").longValue())
+		}
+		assertTrue(request("DELETE", "$target/reaction", 200, token = reader).json().path("myReaction").isNull)
+
+		val comment = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "함께 기도할게요")
+		request("GET", "$target/comments", 404, token = outsider)
+		val first = request("POST", "$target/comments", 201, comment, reader).json()
+		assertEquals(first, request("POST", "$target/comments", 201, comment, reader).json())
+		val commentId = first.path("id").stringValue()
+		request("DELETE", "$target/comments/$commentId", 404, token = author)
+		assertEquals(1, request("GET", "$target/comments", 200, token = author).json().path("items").size())
+		request("DELETE", "$target/comments/$commentId", 204, token = reader)
+
+		request("PUT", "$target/bookmark", 404, token = outsider)
+		assertTrue(request("PUT", "$target/bookmark", 200, token = reader).json().path("saved").asBoolean())
+		val repost = request("PUT", "$target/repost", 200, token = reader).json()
+		assertTrue(repost.path("reposted").asBoolean())
+		assertEquals(1L, repost.path("repostCount").longValue())
+		val authorView = request("GET", "$feed?source=MINE", 200, token = author).json().path("items")[0]
+		assertEquals("기도제목친구", authorView.path("repostedBy").stringValue())
+		assertFalse(authorView.path("saved").asBoolean())
+		assertEquals(0, request("GET", feed, 200, token = outsider).json().path("items").size())
+		request("PUT", "$target/repost", 404, token = outsider)
+		for (source in listOf("SAVED", "REPOSTED")) {
+			val page = request("GET", "$feed?source=$source", 200, token = reader).json().path("items")
+			assertEquals(topicId, page[0].path("id").stringValue())
+		}
+		val following = request("GET", "$feed/following", 200, token = reader).json()
+		request("DELETE", "$feed/following/${following[0].path("id").stringValue()}", 204, token = reader)
+		for (source in listOf("SAVED", "REPOSTED")) {
+			assertEquals(0, request("GET", "$feed?source=$source", 200, token = reader).json().path("items").size())
+		}
+	}
+
 	private fun isAvailable(field: String, value: String): Boolean =
 		request("POST", if (field == "email") "/auth/email-availability" else "/users/nickname-availability",
 			200, mapOf(field to value)).json().path("available").asBoolean()
@@ -200,7 +269,7 @@ class AuthIntegrationTests {
 		method: String,
 		path: String,
 		expectedStatus: Int,
-		body: Map<String, String>? = null,
+		body: Map<String, Any>? = null,
 		token: String? = null,
 	): HttpResponse<String> {
 		val builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/api/v1$path"))

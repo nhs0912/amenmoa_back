@@ -1,6 +1,7 @@
 package com.moa.amenmoa.api.global.security
 
 import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
+import com.moa.amenmoa.api.domain.records.PRAYER_RECORDS_PATH
 import jakarta.servlet.DispatcherType
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
@@ -84,10 +85,15 @@ internal class AuthSecurityConfiguration {
     fun corsConfigurationSource(): CorsConfigurationSource =
         UrlBasedCorsConfigurationSource().apply {
             val feedCors = localAccountCors("GET").apply {
-                allowedMethods = listOf("GET", "POST", "DELETE")
+                allowedMethods = listOf("GET", "POST", "PUT", "DELETE")
             }
             registerCorsConfiguration(PRAYER_FEED_PATH, feedCors)
             registerCorsConfiguration("$PRAYER_FEED_PATH/**", feedCors)
+            registerCorsConfiguration(PRAYER_RECORDS_PATH, localAccountCors("GET").apply {
+                addAllowedMethod("POST")
+            })
+            registerCorsConfiguration("$PRAYER_RECORDS_PATH/import", localAccountCors("POST"))
+            registerCorsConfiguration("$PRAYER_RECORDS_PATH/*", localAccountCors("DELETE"))
             registerCorsConfiguration(CURRENT_ACCOUNT_PATH, localAccountCors("GET"))
             registerCorsConfiguration(CURRENT_NICKNAME_PATH, localAccountCors("PUT"))
             registerCorsConfiguration(NICKNAME_AVAILABILITY_PATH, localAccountCors("POST"))
