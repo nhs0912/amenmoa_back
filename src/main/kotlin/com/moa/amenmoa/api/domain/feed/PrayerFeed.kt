@@ -19,6 +19,7 @@ internal data class FeedMember(
     val id: String,
     val userName: String,
     val name: String?,
+    val avatarVersion: String?,
     val mine: Boolean,
     val followed: Boolean,
     val followers: Long,
@@ -35,6 +36,10 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
 
     @Transactional(readOnly = true)
     fun topic(account: Long, id: Long): FeedTopic = topics.byId(account, id)
+
+    @Transactional(readOnly = true)
+    fun memberTopics(account: Long, member: Long, before: Long?): FeedPage =
+        topics.memberTopics(account, member, before)
 
     @Transactional(readOnly = true)
     fun prayerParticipants(account: Long, topic: Long, before: Long?): PrayerParticipantPage =
@@ -145,13 +150,13 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     private fun memberMapper(viewer: Long) = RowMapper { row, _ ->
         FeedMember(
             row.getString("id"), row.getString("nickname"), row.getString("name"),
-            row.getLong("id") == viewer, row.getBoolean("followed"),
+            row.getString("avatar_version"), row.getLong("id") == viewer, row.getBoolean("followed"),
             row.getLong("follower_count"), row.getLong("following_count"),
         )
     }
 
     private val memberSelect = """
-        SELECT a.id, a.nickname, a.name,
+        SELECT a.id, a.nickname, a.name, a.avatar_version,
             EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = ? AND followed_id = a.id) AS followed,
             (SELECT COUNT(*) FROM prayer_follows WHERE followed_id = a.id) AS follower_count,
             (SELECT COUNT(*) FROM prayer_follows WHERE follower_id = a.id) AS following_count

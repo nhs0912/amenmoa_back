@@ -13,6 +13,9 @@ internal data class FeedComment(
     val author: String,
     val authorId: String,
     val authorName: String?,
+    val authorAvatarVersion: String?,
+    val heartCount: Long,
+    val hearted: Boolean,
     val mine: Boolean,
     val body: String,
     val createdAt: String,
@@ -72,7 +75,7 @@ internal class PrayerTopicInteractions(
             $commentSelect
             WHERE c.topic_id = ? AND c.id < ? ORDER BY c.id DESC LIMIT ?
             """.trimIndent(),
-            commentMapper(account), id, before ?: Long.MAX_VALUE, pageSize + 1,
+            commentMapper(account), account, id, before ?: Long.MAX_VALUE, pageSize + 1,
         )
         val page = rows.take(pageSize)
         return FeedCommentPage(page, if (rows.size > pageSize) page.last().id else null)
@@ -95,7 +98,7 @@ internal class PrayerTopicInteractions(
         )
         return jdbc.query(
             "$commentSelect WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
-            commentMapper(account), id, account, key,
+            commentMapper(account), account, id, account, key,
         ).single()
     }
 
@@ -107,6 +110,30 @@ internal class PrayerTopicInteractions(
             id, commentId, account,
         )
         if (removed == 0) throw FeedFailure(HttpStatus.NOT_FOUND, "댓글을 찾을 수 없어요.")
+    }
+
+    @Transactional
+    fun setCommentHeart(account: Long, topic: Long, comment: Long, enabled: Boolean): FeedComment {
+        topics.requireVisible(account, topic)
+        val exists = jdbc.query(
+            "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? FOR SHARE",
+            { _, _ -> true }, comment, topic,
+        ).isNotEmpty()
+        if (!exists) throw FeedFailure(HttpStatus.NOT_FOUND, "댓글을 찾을 수 없어요.")
+        if (enabled) {
+            jdbc.update(
+                """
+                INSERT INTO prayer_topic_comment_hearts (comment_id, account_id) VALUES (?, ?)
+                ON DUPLICATE KEY UPDATE account_id = account_id
+                """.trimIndent(),
+                comment, account,
+            )
+        } else {
+            jdbc.update("DELETE FROM prayer_topic_comment_hearts WHERE comment_id = ? AND account_id = ?", comment, account)
+        }
+        return jdbc.query(
+            "$commentSelect WHERE c.id = ?", commentMapper(account), account, comment,
+        ).single()
     }
 
     private fun updateTopicLink(link: TopicLink, account: Long, id: Long, enabled: Boolean) {
@@ -129,7 +156,9 @@ internal class PrayerTopicInteractions(
     private companion object {
         const val pageSize = 20
         const val commentSelect = """
-            SELECT c.id, c.author_id, c.body, c.created_at, a.nickname, a.name
+            SELECT c.id, c.author_id, c.body, c.created_at, a.nickname, a.name, a.avatar_version,
+                (SELECT COUNT(*) FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id) AS heart_count,
+                EXISTS (SELECT 1 FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.account_id = ?) AS hearted
             FROM prayer_topic_comments c JOIN accounts a ON a.id = c.author_id
         """
 
@@ -139,6 +168,9 @@ internal class PrayerTopicInteractions(
                 author = row.getString("nickname"),
                 authorId = row.getString("author_id"),
                 authorName = row.getString("name"),
+                authorAvatarVersion = row.getString("avatar_version"),
+                heartCount = row.getLong("heart_count"),
+                hearted = row.getBoolean("hearted"),
                 mine = row.getLong("author_id") == account,
                 body = row.getString("body"),
                 createdAt = row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),

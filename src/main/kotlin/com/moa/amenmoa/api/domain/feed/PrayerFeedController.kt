@@ -5,6 +5,8 @@ import com.moa.amenmoa.api.global.security.AuthMode
 import com.moa.amenmoa.api.global.security.AuthModeProperties
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.http.HttpStatus
+import org.springframework.http.CacheControl
+import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
@@ -20,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
+import java.time.Duration
 
 internal const val PRAYER_FEED_PATH = "/api/v1/prayer-feed"
 
@@ -28,6 +31,7 @@ internal const val PRAYER_FEED_PATH = "/api/v1/prayer-feed"
 internal class PrayerFeedController(
     private val feed: PrayerFeed,
     private val interactions: PrayerTopicInteractions,
+    private val avatars: PrayerAvatars,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
@@ -95,6 +99,40 @@ internal class PrayerFeedController(
     fun member(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         feed.member(account(jwt), id)
 
+    @GetMapping("/members/{id}/topics")
+    fun memberTopics(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestParam(required = false) before: Long?,
+    ) = feed.memberTopics(account(jwt), id, before)
+
+    @GetMapping("/members/{id}/avatar", produces = [MediaType.IMAGE_PNG_VALUE])
+    fun avatar(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestParam version: String,
+    ): ResponseEntity<ByteArray> {
+        account(jwt)
+        return ResponseEntity.ok()
+            .contentType(MediaType.IMAGE_PNG)
+            .cacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate())
+            .body(avatars.read(id, version))
+    }
+
+    @PutMapping("/members/me/avatar")
+    fun updateAvatar(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: AvatarUpload) =
+        account(jwt).let {
+            avatars.update(it, request)
+            feed.member(it, it)
+        }
+
+    @DeleteMapping("/members/me/avatar")
+    fun removeAvatar(@AuthenticationPrincipal jwt: Jwt) =
+        account(jwt).let {
+            avatars.remove(it)
+            feed.member(it, it)
+        }
+
     @GetMapping("/members/{id}/connections")
     fun connections(
         @AuthenticationPrincipal jwt: Jwt,
@@ -122,6 +160,20 @@ internal class PrayerFeedController(
     @ResponseStatus(HttpStatus.CREATED)
     fun comment(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewComment) =
         interactions.addComment(account(jwt), id, request)
+
+    @PutMapping("/{id}/comments/{commentId}/heart")
+    fun heartComment(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @PathVariable commentId: Long,
+    ) = interactions.setCommentHeart(account(jwt), id, commentId, enabled = true)
+
+    @DeleteMapping("/{id}/comments/{commentId}/heart")
+    fun unheartComment(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @PathVariable commentId: Long,
+    ) = interactions.setCommentHeart(account(jwt), id, commentId, enabled = false)
 
     @DeleteMapping("/{id}/comments/{commentId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

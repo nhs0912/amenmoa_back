@@ -8,13 +8,14 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
-internal data class PrayerParticipant(val id: String, val nickname: String, val name: String?)
+internal data class PrayerParticipant(val id: String, val nickname: String, val name: String?, val avatarVersion: String?)
 internal data class PrayerParticipantPage(val items: List<PrayerParticipant>, val nextBefore: String?)
 internal data class FeedTopic(
     val id: String,
     val author: String,
     val authorId: String,
     val authorName: String?,
+    val authorAvatarVersion: String?,
     val authorFollowed: Boolean,
     val mine: Boolean,
     val title: String,
@@ -45,13 +46,20 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             FeedSource.SAVED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_bookmarks")}"
             FeedSource.REPOSTED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_reposts")}"
         }
+        return page(account, before, scope)
+    }
+
+    fun memberTopics(account: Long, author: Long, before: Long?): FeedPage =
+        page(account, before, "t.author_id = ? AND (${accessFor(viewer)})", author)
+
+    private fun page(account: Long, before: Long?, scope: String, vararg filters: Any): FeedPage {
         val rows = jdbc.query(
             """
             ${topicSelect()}
             WHERE t.id < ? AND ($scope)
             ORDER BY t.id DESC LIMIT ?
             """.trimIndent(),
-            topicMapper, account, before ?: Long.MAX_VALUE, pageSize + 1,
+            topicMapper, account, before ?: Long.MAX_VALUE, *filters, pageSize + 1,
         )
         val page = withDetails(rows.take(pageSize))
         return FeedPage(page, if (rows.size > pageSize) page.last().id else null)
@@ -83,13 +91,13 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         requireReadable(account, topic)
         val rows = jdbc.query(
             """
-            SELECT r.account_id, a.nickname, a.name
+            SELECT r.account_id, a.nickname, a.name, a.avatar_version
             FROM prayer_records r JOIN accounts a ON a.id = r.account_id
             WHERE r.topic_id = ? AND r.account_id < ? AND r.seconds > 0
-            GROUP BY r.account_id, a.nickname, a.name
+            GROUP BY r.account_id, a.nickname, a.name, a.avatar_version
             ORDER BY r.account_id DESC LIMIT ?
             """.trimIndent(),
-            { row, _ -> PrayerParticipant(row.getString("account_id"), row.getString("nickname"), row.getString("name")) },
+            { row, _ -> PrayerParticipant(row.getString("account_id"), row.getString("nickname"), row.getString("name"), row.getString("avatar_version")) },
             topic, before ?: Long.MAX_VALUE, pageSize + 1,
         )
         val page = rows.take(pageSize)
@@ -192,7 +200,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer)"
 
         fun topicSelect() = """
-            SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, a.nickname, a.name, g.name AS group_name,
+            SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, a.nickname, a.name, a.avatar_version, g.name AS group_name,
                 t.author_id = $viewer AS mine,
                 EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = $viewer AND followed_id = t.author_id) AS author_followed,
                 (SELECT reaction_code FROM prayer_topic_reactions WHERE topic_id = t.id AND account_id = $viewer) AS my_reaction,
@@ -216,6 +224,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 author = row.getString("nickname"),
                 authorId = row.getString("author_id"),
                 authorName = row.getString("name"),
+                authorAvatarVersion = row.getString("avatar_version"),
                 authorFollowed = row.getBoolean("author_followed"),
                 mine = row.getBoolean("mine"),
                 title = row.getString("title"),

@@ -239,6 +239,15 @@ class AuthIntegrationTests {
 		val first = request("POST", "$target/comments", 201, comment, reader).json()
 		assertEquals(first, request("POST", "$target/comments", 201, comment, reader).json())
 		val commentId = first.path("id").stringValue()
+		val heart = "$target/comments/$commentId/heart"
+		request("PUT", heart, 404, token = outsider)
+		repeat(2) {
+			assertEquals(1L, request("PUT", heart, 200, token = author).json().path("heartCount").longValue())
+		}
+		val seen = request("GET", "$target/comments", 200, token = reader).json().path("items")[0]
+		assertEquals(1L, seen.path("heartCount").longValue())
+		assertFalse(seen.path("hearted").asBoolean())
+		assertEquals(0L, request("DELETE", heart, 200, token = author).json().path("heartCount").longValue())
 		request("DELETE", "$target/comments/$commentId", 404, token = author)
 		assertEquals(1, request("GET", "$target/comments", 200, token = author).json().path("items").size())
 		request("DELETE", "$target/comments/$commentId", 204, token = reader)
@@ -329,6 +338,24 @@ class AuthIntegrationTests {
 		), author).json()
 		val id = topic.path("authorId").stringValue()
 		val profile = "$feed/members/$id"
+		request("POST", feed, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "나의 비공개 기도", "visibility" to "PRIVATE",
+		), author)
+		val profileTopics = request("GET", "$profile/topics", 200, token = reader).json().path("items")
+		assertEquals(1, profileTopics.size())
+		assertEquals(topic.path("id"), profileTopics[0].path("id"))
+		assertEquals(2, request("GET", "$profile/topics", 200, token = author).json().path("items").size())
+		val image = java.io.ByteArrayOutputStream().also {
+			javax.imageio.ImageIO.write(java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "PNG", it)
+		}
+		val update = request("PUT", "$feed/members/me/avatar", 200, mapOf(
+			"png" to java.util.Base64.getEncoder().encodeToString(image.toByteArray()),
+		), author).json()
+		val avatar = "$profile/avatar?version=${update.path("avatarVersion").stringValue()}"
+		request("GET", avatar, 401)
+		assertEquals("image/png", request("GET", avatar, 200, token = reader).headers().firstValue("Content-Type").orElseThrow())
+		request("DELETE", "$feed/members/me/avatar", 200, token = author)
+		request("GET", avatar, 404, token = reader)
 		assertEquals("updated-author", request("GET", profile, 200, token = reader).json().path("userName").stringValue())
 		assertEquals(401, request("GET", profile, 401).statusCode())
 		assertEquals("PUBLIC", request("GET", "$feed/${topic.path("id").stringValue()}", 200, token = reader)
