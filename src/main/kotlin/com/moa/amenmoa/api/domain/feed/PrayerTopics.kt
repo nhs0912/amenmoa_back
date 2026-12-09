@@ -8,6 +8,8 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
+internal data class PrayerParticipant(val id: String, val nickname: String)
+internal data class PrayerParticipantPage(val items: List<PrayerParticipant>, val nextBefore: String?)
 internal data class FeedTopic(
     val id: String,
     val author: String,
@@ -25,6 +27,8 @@ internal data class FeedTopic(
     val reposted: Boolean,
     val saved: Boolean,
     val repostedBy: String?,
+    val prayerParticipantCount: Long = 0,
+    val prayerSeconds: Long = 0,
 )
 
 @Repository
@@ -70,6 +74,23 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             { _, _ -> true }, account, id,
         ).isNotEmpty()
         if (!visible) inaccessible()
+    }
+
+    fun prayerParticipants(account: Long, topic: Long, before: Long?): PrayerParticipantPage {
+        requireReadable(account, topic)
+        val rows = jdbc.query(
+            """
+            SELECT r.account_id, a.nickname
+            FROM prayer_records r JOIN accounts a ON a.id = r.account_id
+            WHERE r.topic_id = ? AND r.account_id < ? AND r.seconds > 0
+            GROUP BY r.account_id, a.nickname
+            ORDER BY r.account_id DESC LIMIT ?
+            """.trimIndent(),
+            { row, _ -> PrayerParticipant(row.getString("account_id"), row.getString("nickname")) },
+            topic, before ?: Long.MAX_VALUE, pageSize + 1,
+        )
+        val page = rows.take(pageSize)
+        return PrayerParticipantPage(page, if (rows.size > pageSize) page.last().id else null)
     }
 
     /**
@@ -120,8 +141,23 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             { row, _ -> row.getString("topic_id") to (row.getString("reaction_code") to row.getLong("total")) },
             *ids,
         ).groupBy({ it.first }, { it.second })
+        val prayers = jdbc.query(
+            """
+            SELECT topic_id, COUNT(DISTINCT account_id) AS participants, SUM(seconds) AS seconds
+            FROM prayer_records WHERE topic_id IN ($placeholders) AND seconds > 0
+            GROUP BY topic_id
+            """.trimIndent(),
+            { row, _ -> row.getString("topic_id") to (row.getLong("participants") to row.getLong("seconds")) },
+            *ids,
+        ).toMap()
         return rows.map { topic ->
-            topic.copy(tags = tags[topic.id].orEmpty(), reactionCounts = reactions[topic.id].orEmpty().toMap())
+            val prayer = prayers[topic.id]
+            topic.copy(
+                tags = tags[topic.id].orEmpty(),
+                reactionCounts = reactions[topic.id].orEmpty().toMap(),
+                prayerParticipantCount = prayer?.first ?: 0,
+                prayerSeconds = prayer?.second ?: 0,
+            )
         }
     }
 

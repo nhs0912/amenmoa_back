@@ -22,6 +22,13 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage =
         topics.timeline(account, source, before)
 
+    @Transactional(readOnly = true)
+    fun topic(account: Long, id: Long): FeedTopic = topics.byId(account, id)
+
+    @Transactional(readOnly = true)
+    fun prayerParticipants(account: Long, topic: Long, before: Long?): PrayerParticipantPage =
+        topics.prayerParticipants(account, topic, before)
+
     @Transactional(isolation = Isolation.READ_COMMITTED)
     fun publish(account: Long, post: NewTopic): FeedTopic {
         val key = post.requestId.toString()

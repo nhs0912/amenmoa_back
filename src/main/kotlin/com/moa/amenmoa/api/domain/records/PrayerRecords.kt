@@ -1,5 +1,7 @@
 package com.moa.amenmoa.api.domain.records
 
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import com.moa.amenmoa.api.domain.feed.PrayerTopics
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
@@ -17,10 +19,11 @@ internal data class PrayerRecord(
     val date: String,
     val note: String,
     val kind: String,
+    val topicId: Long? = null,
 )
 
 @Service
-internal class PrayerRecords(private val jdbc: JdbcTemplate) {
+internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics: PrayerTopics) {
     fun list(account: Long): List<PrayerRecord> = jdbc.query(
         """
         SELECT entry_id, title, seconds, prayed_at, note, kind
@@ -41,8 +44,18 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate) {
         account,
     )
 
+    @Transactional
     fun add(account: Long, record: PrayerRecord) {
-        jdbc.update(insertRecord, *parameters(account, record))
+        val topicId = record.topicId
+        val values = parameters(account, record, topicId)
+        if (topicId != null) {
+            try {
+                topics.requireVisible(account, topicId)
+            } catch (error: FeedFailure) {
+                throw ResponseStatusException(error.status, error.message)
+            }
+        }
+        jdbc.update(insertRecord, *values)
     }
 
     @Transactional
@@ -64,13 +77,13 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate) {
             VALUES (?, ?, UTC_TIMESTAMP(6))
             ON DUPLICATE KEY UPDATE
                 deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP(6)),
-                title = NULL, seconds = NULL, prayed_at = NULL, note = NULL, kind = NULL
+                title = NULL, seconds = NULL, prayed_at = NULL, note = NULL, kind = NULL, topic_id = NULL
             """.trimIndent(),
             account, id,
         )
     }
 
-    private fun parameters(account: Long, record: PrayerRecord): Array<Any> {
+    private fun parameters(account: Long, record: PrayerRecord, topicId: Long? = null): Array<Any?> {
         validateId(record.id)
         if (record.title.isBlank() || record.title.length > 10_000) invalid("기도 제목을 확인해 주세요.")
         val seconds = record.seconds?.takeIf { it >= 0 } ?: invalid("기도 시간을 확인해 주세요.")
@@ -84,7 +97,7 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate) {
         if (date < earliestDate || date >= endOfDateRange) invalid("기도 날짜를 확인해 주세요.")
         return arrayOf(
             account, record.id, record.title, seconds,
-            LocalDateTime.ofInstant(date, ZoneOffset.UTC), record.note, record.kind,
+            LocalDateTime.ofInstant(date, ZoneOffset.UTC), record.note, record.kind, topicId,
         )
     }
 
@@ -99,8 +112,8 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate) {
         val earliestDate: Instant = Instant.parse("1000-01-01T00:00:00Z")
         val endOfDateRange: Instant = Instant.parse("+10000-01-01T00:00:00Z")
         const val insertRecord = """
-            INSERT INTO prayer_records (account_id, entry_id, title, seconds, prayed_at, note, kind)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO prayer_records (account_id, entry_id, title, seconds, prayed_at, note, kind, topic_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE entry_id = prayer_records.entry_id
         """
     }

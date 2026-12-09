@@ -261,6 +261,52 @@ class AuthIntegrationTests {
 		}
 	}
 
+	@Test
+	fun `기도 참여는 계정별로 집계하고 기도제목 공개 범위를 지킨다`() {
+		fun user(nickname: String): String {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "participation-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			return request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+		}
+		val author = user("참여기도제목주인")
+		val participant = user("함께기도친구")
+		val other = user("참여외부회원")
+		val topic = request("POST", "/prayer-feed", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "감사 기도", "visibility" to "FOLLOWERS",
+		), author).json()
+		val id = topic.path("id").stringValue()
+		val target = "/prayer-feed/$id"
+		val records = "/prayer-records"
+		fun entry(key: String, seconds: Int) = mapOf(
+			"id" to key, "title" to "감사 기도", "seconds" to seconds, "topicId" to id,
+			"date" to "2026-12-09T02:00:00Z", "note" to "개인 메모", "kind" to "개인 기도",
+		)
+
+		request("GET", "$target/prayer-participants", 401)
+		request("GET", "$target/prayer-participants", 404, token = other)
+		request("POST", records, 404, entry("hidden-topic", 60), other)
+		request("POST", "/prayer-feed/following", 204, mapOf("nickname" to "참여기도제목주인"), participant)
+		repeat(2) { request("POST", records, 204, entry("linked-first", 75), participant) }
+		request("POST", records, 204, entry("linked-second", 45), participant)
+		request("POST", records, 204, entry("linked-author", 60), author)
+		request("POST", records, 204, entry("instant-finish", 0), author)
+		request("POST", records, 204, entry("unlinked", 30) - "topicId", participant)
+
+		val feed = request("GET", "/prayer-feed?source=MINE", 200, token = author).json().path("items")[0]
+		assertEquals(2L, feed.path("prayerParticipantCount").longValue())
+		assertEquals(180L, feed.path("prayerSeconds").longValue())
+		val people = request("GET", "$target/prayer-participants", 200, token = author).json().path("items")
+		assertEquals(2, people.size())
+		val nicknames = List(people.size()) { people[it].path("nickname").stringValue() }
+		assertTrue("참여기도제목주인" in nicknames && "함께기도친구" in nicknames)
+
+		request("DELETE", "$records/linked-author", 204, token = author)
+		request("POST", records, 204, entry("linked-author", 60), author)
+		val updated = request("GET", target, 200, token = author).json()
+		assertEquals(1L, updated.path("prayerParticipantCount").longValue())
+		assertEquals(120L, updated.path("prayerSeconds").longValue())
+	}
+
 	private fun isAvailable(field: String, value: String): Boolean =
 		request("POST", if (field == "email") "/auth/email-availability" else "/users/nickname-availability",
 			200, mapOf(field to value)).json().path("available").asBoolean()

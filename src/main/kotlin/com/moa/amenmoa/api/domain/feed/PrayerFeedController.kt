@@ -52,6 +52,17 @@ internal class PrayerFeedController(
     fun publish(@AuthenticationPrincipal jwt: Jwt, @RequestBody post: NewTopic) =
         feed.publish(account(jwt), post)
 
+    @GetMapping("/{id}")
+    fun topic(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.topic(account(jwt), id)
+
+    @GetMapping("/{id}/prayer-participants")
+    fun prayerParticipants(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestParam(required = false) before: Long?,
+    ) = feed.prayerParticipants(account(jwt), id, before)
+
     @PutMapping("/{id}/reaction")
     fun react(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewReaction) =
         interactions.react(account(jwt), id, request.type)
