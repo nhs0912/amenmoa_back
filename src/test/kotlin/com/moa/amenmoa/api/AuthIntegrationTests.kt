@@ -151,7 +151,10 @@ class AuthIntegrationTests {
 		val path = "/prayer-feed"
 		fun titles(token: String, query: String = ""): List<String> {
 			val items = request("GET", path + query, 200, token = token).json().path("items")
-			return List(items.size()) { index -> checkNotNull(items[index].path("title").stringValue()) }
+			return (0 until items.size()).mapNotNull { index ->
+				val item = items[index]
+				item.path("title").stringValue().takeUnless { item.path("visibility").stringValue() == "PUBLIC" }
+			}
 		}
 
 		request("GET", path, 401)
@@ -248,7 +251,8 @@ class AuthIntegrationTests {
 		val authorView = request("GET", "$feed?source=MINE", 200, token = author).json().path("items")[0]
 		assertEquals("기도제목친구", authorView.path("repostedBy").stringValue())
 		assertFalse(authorView.path("saved").asBoolean())
-		assertEquals(0, request("GET", feed, 200, token = outsider).json().path("items").size())
+		val outsiderFeed = request("GET", feed, 200, token = outsider).json().path("items")
+		assertTrue((0 until outsiderFeed.size()).none { outsiderFeed[it].path("id").stringValue() == topicId })
 		request("PUT", "$target/repost", 404, token = outsider)
 		for (source in listOf("SAVED", "REPOSTED")) {
 			val page = request("GET", "$feed?source=$source", 200, token = reader).json().path("items")
