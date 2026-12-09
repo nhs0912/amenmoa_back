@@ -87,6 +87,30 @@ internal class PrayerFeedController(
     fun removeBookmark(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         interactions.bookmark(account(jwt), id, enabled = false)
 
+    @GetMapping("/members/me")
+    fun myMember(@AuthenticationPrincipal jwt: Jwt) =
+        account(jwt).let { feed.member(it, it) }
+
+    @GetMapping("/members/{id}")
+    fun member(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.member(account(jwt), id)
+
+    @GetMapping("/members/{id}/connections")
+    fun connections(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestParam list: ConnectionList,
+        @RequestParam(required = false) before: Long?,
+    ) = feed.connections(account(jwt), id, list, before)
+
+    @PutMapping("/members/{id}/follow")
+    fun followMember(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.setFollowing(account(jwt), id, enabled = true)
+
+    @DeleteMapping("/members/{id}/follow")
+    fun unfollowMember(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.setFollowing(account(jwt), id, enabled = false)
+
     @GetMapping("/{id}/comments")
     fun comments(
         @AuthenticationPrincipal jwt: Jwt,
@@ -146,7 +170,7 @@ internal class PrayerFeedController(
 internal class FeedFailure(val status: HttpStatus, override val message: String) : RuntimeException(message)
 
 internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED }
-internal enum class TopicVisibility { PRIVATE, FOLLOWERS, GROUP }
+internal enum class TopicVisibility { PRIVATE, FOLLOWERS, GROUP, PUBLIC }
 internal data class FollowRequest(val nickname: String)
 internal data class JoinRequest(val inviteCode: String)
 internal data class NewGroup(val requestId: UUID, val name: String)

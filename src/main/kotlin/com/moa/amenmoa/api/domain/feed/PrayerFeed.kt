@@ -15,6 +15,17 @@ import java.util.UUID
 
 internal data class FollowedPerson(val id: String, val nickname: String)
 internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?)
+internal data class FeedMember(
+    val id: String,
+    val userName: String,
+    val name: String?,
+    val mine: Boolean,
+    val followed: Boolean,
+    val followers: Long,
+    val following: Long,
+)
+internal enum class ConnectionList { FOLLOWERS, FOLLOWING }
+internal data class ConnectionPage(val items: List<FeedMember>, val nextBefore: String?)
 
 @Service
 internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: PrayerTopics) {
@@ -86,6 +97,17 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
             "SELECT id FROM accounts WHERE nickname_key = ?",
             { row, _ -> row.getLong("id") }, key,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "해당 닉네임의 친구를 찾지 못했어요.")
+        followById(account, id)
+    }
+
+    @Transactional
+    fun setFollowing(account: Long, target: Long, enabled: Boolean): FeedMember {
+        member(account, target)
+        if (enabled) followById(account, target) else unfollow(account, target)
+        return member(account, target)
+    }
+
+    private fun followById(account: Long, id: Long) {
         if (id == account) invalid("내 계정은 팔로우할 수 없어요.")
         jdbc.update(
             """
@@ -99,6 +121,42 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     fun unfollow(account: Long, followed: Long) {
         jdbc.update("DELETE FROM prayer_follows WHERE follower_id = ? AND followed_id = ?", account, followed)
     }
+
+    fun member(viewer: Long, id: Long): FeedMember = jdbc.query(
+        "$memberSelect WHERE a.id = ?", memberMapper(viewer), viewer, id,
+    ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "회원 프로필을 찾지 못했어요.")
+
+    @Transactional(readOnly = true)
+    fun connections(viewer: Long, id: Long, list: ConnectionList, before: Long?): ConnectionPage {
+        member(viewer, id)
+        val relation = when (list) {
+            ConnectionList.FOLLOWERS -> "f.followed_id = ? AND f.follower_id = a.id"
+            ConnectionList.FOLLOWING -> "f.follower_id = ? AND f.followed_id = a.id"
+        }
+        val rows = jdbc.query(
+            "$memberSelect WHERE a.id < ? AND EXISTS (SELECT 1 FROM prayer_follows f WHERE $relation) " +
+                "ORDER BY a.id DESC LIMIT 26",
+            memberMapper(viewer), viewer, before ?: Long.MAX_VALUE, id,
+        )
+        val page = rows.take(25)
+        return ConnectionPage(page, if (rows.size > 25) page.last().id else null)
+    }
+
+    private fun memberMapper(viewer: Long) = RowMapper { row, _ ->
+        FeedMember(
+            row.getString("id"), row.getString("nickname"), row.getString("name"),
+            row.getLong("id") == viewer, row.getBoolean("followed"),
+            row.getLong("follower_count"), row.getLong("following_count"),
+        )
+    }
+
+    private val memberSelect = """
+        SELECT a.id, a.nickname, a.name,
+            EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = ? AND followed_id = a.id) AS followed,
+            (SELECT COUNT(*) FROM prayer_follows WHERE followed_id = a.id) AS follower_count,
+            (SELECT COUNT(*) FROM prayer_follows WHERE follower_id = a.id) AS following_count
+        FROM accounts a
+    """.trimIndent()
 
     fun groups(account: Long): List<FeedGroup> = jdbc.query(
         """

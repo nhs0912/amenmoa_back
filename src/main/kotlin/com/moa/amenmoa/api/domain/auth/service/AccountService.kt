@@ -33,7 +33,7 @@ class AccountService(
         !accounts.existsByNicknameKey(normalizeNickname(nickname).key)
 
     @Transactional
-    fun register(email: String, nickname: String, password: String): Account {
+    fun register(email: String, nickname: String, password: String, name: String? = null): Account {
         val normalizedEmail = credentials.normalizeEmail(email)
         val normalizedNickname = normalizeNickname(nickname)
         requireNewPassword(password)
@@ -46,6 +46,7 @@ class AccountService(
         val account = Account(
             email = normalizedEmail,
             nickname = normalizedNickname.display,
+            name = name?.let(::normalizeProfileName),
             nicknameKey = normalizedNickname.key,
             passwordHash = encodePassword(password),
         )

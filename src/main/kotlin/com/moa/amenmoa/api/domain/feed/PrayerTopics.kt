@@ -8,11 +8,14 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
-internal data class PrayerParticipant(val id: String, val nickname: String)
+internal data class PrayerParticipant(val id: String, val nickname: String, val name: String?)
 internal data class PrayerParticipantPage(val items: List<PrayerParticipant>, val nextBefore: String?)
 internal data class FeedTopic(
     val id: String,
     val author: String,
+    val authorId: String,
+    val authorName: String?,
+    val authorFollowed: Boolean,
     val mine: Boolean,
     val title: String,
     val body: String,
@@ -80,13 +83,13 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         requireReadable(account, topic)
         val rows = jdbc.query(
             """
-            SELECT r.account_id, a.nickname
+            SELECT r.account_id, a.nickname, a.name
             FROM prayer_records r JOIN accounts a ON a.id = r.account_id
             WHERE r.topic_id = ? AND r.account_id < ? AND r.seconds > 0
-            GROUP BY r.account_id, a.nickname
+            GROUP BY r.account_id, a.nickname, a.name
             ORDER BY r.account_id DESC LIMIT ?
             """.trimIndent(),
-            { row, _ -> PrayerParticipant(row.getString("account_id"), row.getString("nickname")) },
+            { row, _ -> PrayerParticipant(row.getString("account_id"), row.getString("nickname"), row.getString("name")) },
             topic, before ?: Long.MAX_VALUE, pageSize + 1,
         )
         val page = rows.take(pageSize)
@@ -111,6 +114,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         if (topic.author == account) return topic.visibility
         val allowed = when (topic.visibility) {
             TopicVisibility.PRIVATE -> false
+            TopicVisibility.PUBLIC -> true
             TopicVisibility.FOLLOWERS -> jdbc.query(
                 "SELECT 1 FROM prayer_follows WHERE follower_id = ? AND followed_id = ? FOR SHARE",
                 { _, _ -> true }, account, topic.author,
@@ -170,7 +174,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         fun inaccessible(): Nothing = throw FeedFailure(HttpStatus.NOT_FOUND, "기도제목을 찾을 수 없어요.")
 
         fun followerAccess(account: String) = """
-            (t.visibility = 'FOLLOWERS' AND EXISTS (
+            (t.visibility IN ('FOLLOWERS', 'PUBLIC') AND EXISTS (
                 SELECT 1 FROM prayer_follows f WHERE f.follower_id = $account AND f.followed_id = t.author_id
             ))
         """.trimIndent()
@@ -182,14 +186,15 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         """.trimIndent()
 
         fun accessFor(account: String) =
-            "t.author_id = $account OR ${followerAccess(account)} OR ${groupAccess(account)}"
+            "t.author_id = $account OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${groupAccess(account)}"
 
         fun hasInteraction(table: String) =
             "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer)"
 
         fun topicSelect() = """
-            SELECT t.id, t.title, t.body, t.visibility, t.created_at, a.nickname, g.name AS group_name,
+            SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, a.nickname, a.name, g.name AS group_name,
                 t.author_id = $viewer AS mine,
+                EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = $viewer AND followed_id = t.author_id) AS author_followed,
                 (SELECT reaction_code FROM prayer_topic_reactions WHERE topic_id = t.id AND account_id = $viewer) AS my_reaction,
                 (SELECT COUNT(*) FROM prayer_topic_comments WHERE topic_id = t.id) AS comment_count,
                 (SELECT COUNT(*) FROM prayer_topic_reposts WHERE topic_id = t.id) AS repost_count,
@@ -209,6 +214,9 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             FeedTopic(
                 id = row.getString("id"),
                 author = row.getString("nickname"),
+                authorId = row.getString("author_id"),
+                authorName = row.getString("name"),
+                authorFollowed = row.getBoolean("author_followed"),
                 mine = row.getBoolean("mine"),
                 title = row.getString("title"),
                 body = row.getString("body"),

@@ -82,6 +82,7 @@ class SupabaseAccountService(
             nickname = adopted ?: account.nickname,
             supabaseUserId = subject,
             nicknameRegistered = account.nicknameKey != null || adopted != null,
+            name = account.name,
         )
     }
 

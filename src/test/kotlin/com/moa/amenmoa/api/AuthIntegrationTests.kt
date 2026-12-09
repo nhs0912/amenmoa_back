@@ -307,6 +307,40 @@ class AuthIntegrationTests {
 		assertEquals(120L, updated.path("prayerSeconds").longValue())
 	}
 
+	@Test
+	fun `전체 공개와 회원 프로필 팔로우는 고유 User name을 유지한다`() {
+		fun user(userName: String): String {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "profile-password")
+			request("POST", "/auth/signup", 201, credentials + mapOf("nickname" to userName, "name" to "공통 이름"))
+			return request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+		}
+		val author = user("public-author")
+		val reader = user("public-reader")
+		val feed = "/prayer-feed"
+		request("PUT", "/me/profile", 409, mapOf("userName" to "PUBLIC-AUTHOR", "name" to "공통 이름"), reader)
+		request("PUT", "/me/profile", 200, mapOf("userName" to "updated-author", "name" to "공통 이름"), author)
+		assertEquals("공통 이름", request("GET", "/me", 200, token = author).json().path("name").stringValue())
+		val topic = request("POST", feed, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "함께하는 기도", "visibility" to "PUBLIC",
+		), author).json()
+		val id = topic.path("authorId").stringValue()
+		val profile = "$feed/members/$id"
+		assertEquals("updated-author", request("GET", profile, 200, token = reader).json().path("userName").stringValue())
+		assertEquals(401, request("GET", profile, 401).statusCode())
+		assertEquals("PUBLIC", request("GET", "$feed/${topic.path("id").stringValue()}", 200, token = reader)
+			.json().path("visibility").stringValue())
+		repeat(2) {
+			val updated = request("PUT", "$profile/follow", 200, token = reader).json()
+			assertTrue(updated.path("followed").asBoolean())
+			assertEquals(1L, updated.path("followers").longValue())
+		}
+		val followers = request("GET", "$profile/connections?list=FOLLOWERS", 200, token = reader).json().path("items")
+		assertEquals("public-reader", followers[0].path("userName").stringValue())
+		val mine = request("GET", "$feed/members/me", 200, token = reader).json()
+		assertEquals(1L, mine.path("following").longValue())
+		assertEquals(0L, request("DELETE", "$profile/follow", 200, token = reader).json().path("followers").longValue())
+	}
+
 	private fun isAvailable(field: String, value: String): Boolean =
 		request("POST", if (field == "email") "/auth/email-availability" else "/users/nickname-availability",
 			200, mapOf(field to value)).json().path("available").asBoolean()

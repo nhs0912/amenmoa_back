@@ -11,6 +11,8 @@ import java.time.ZoneOffset
 internal data class FeedComment(
     val id: String,
     val author: String,
+    val authorId: String,
+    val authorName: String?,
     val mine: Boolean,
     val body: String,
     val createdAt: String,
@@ -127,7 +129,7 @@ internal class PrayerTopicInteractions(
     private companion object {
         const val pageSize = 20
         const val commentSelect = """
-            SELECT c.id, c.author_id, c.body, c.created_at, a.nickname
+            SELECT c.id, c.author_id, c.body, c.created_at, a.nickname, a.name
             FROM prayer_topic_comments c JOIN accounts a ON a.id = c.author_id
         """
 
@@ -135,6 +137,8 @@ internal class PrayerTopicInteractions(
             FeedComment(
                 id = row.getString("id"),
                 author = row.getString("nickname"),
+                authorId = row.getString("author_id"),
+                authorName = row.getString("name"),
                 mine = row.getLong("author_id") == account,
                 body = row.getString("body"),
                 createdAt = row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),

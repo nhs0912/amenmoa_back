@@ -44,7 +44,7 @@ class AuthController(private val accounts: AccountService, private val tokens: A
     @PostMapping("$AUTH_PATH/signup")
     @ResponseStatus(HttpStatus.CREATED)
     fun signup(@RequestBody request: SignupRequest): AccountResponse =
-        accounts.register(request.email, request.nickname, request.password).toResponse()
+        accounts.register(request.email, request.nickname, request.password, request.name).toResponse()
 
     @PostMapping("$AUTH_PATH/login")
     fun login(@RequestBody request: LoginRequest): ResponseEntity<TokenResponse> =
@@ -71,7 +71,7 @@ class AuthController(private val accounts: AccountService, private val tokens: A
 
     // Account의 확장 함수로 응답에 공개할 필드를 명시한다.
     private fun Account.toResponse() =
-        AccountResponse(id = id, email = email, nickname = nickname, supabaseUserId = supabaseUserId)
+        AccountResponse(id = id, email = email, nickname = nickname, supabaseUserId = supabaseUserId, name = name)
 
     private fun tokenResponse(body: TokenResponse): ResponseEntity<TokenResponse> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body)

@@ -30,6 +30,9 @@ class Account(
     @Column(name = "supabase_user_id", length = 36)
     val supabaseUserId: String? = null,
 
+    @Column(length = 80)
+    val name: String? = null,
+
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant = Instant.now(),
 ) {
