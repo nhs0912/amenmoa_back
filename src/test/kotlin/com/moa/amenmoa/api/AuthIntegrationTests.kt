@@ -138,6 +138,60 @@ class AuthIntegrationTests {
 		assertEquals(listOf(accountId to "FAILURE", null to "FAILURE", accountId to "SUCCESS"), history)
 	}
 
+	@Test
+	fun `기도 피드는 팔로우와 모임 가입 범위 안에서만 글을 보여준다`() {
+		fun user(nickname: String): String {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "feed-test-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			return request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+		}
+		val author = user("피드작성자")
+		val follower = user("피드친구")
+		val outsider = user("피드방문자")
+		val path = "/prayer-feed"
+		fun titles(token: String, query: String = ""): List<String> {
+			val items = request("GET", path + query, 200, token = token).json().path("items")
+			return List(items.size()) { index -> checkNotNull(items[index].path("title").stringValue()) }
+		}
+
+		request("GET", path, 401)
+		val createGroup = mapOf("name" to "함께 기도", "requestId" to UUID.randomUUID().toString())
+		val group = request("POST", "$path/groups", 201, createGroup, author).json()
+		val groupId = group.path("id").stringValue()
+		val invite = group.path("inviteCode").stringValue()
+		val retriedGroup = request("POST", "$path/groups", 201, createGroup, author).json()
+		assertEquals(groupId, retriedGroup.path("id").stringValue())
+		request("POST", "$path/following", 204, mapOf("nickname" to "피드작성자"), follower)
+		request("POST", "$path/groups/join", 204, mapOf("inviteCode" to invite), follower)
+		val memberGroups = request("GET", "$path/groups", 200, token = follower).json()
+		assertTrue(memberGroups[0].path("inviteCode").isNull)
+
+		val privatePost = mapOf("title" to "나의 기도", "visibility" to "PRIVATE", "requestId" to UUID.randomUUID().toString())
+		val first = request("POST", path, 201, privatePost, author).json()
+		val retry = request("POST", path, 201, privatePost, author).json()
+		assertEquals(first.path("id").stringValue(), retry.path("id").stringValue())
+		request("POST", path, 201, mapOf(
+			"title" to "친구에게 공유", "visibility" to "FOLLOWERS", "requestId" to UUID.randomUUID().toString(),
+		), author)
+		val groupPost = mapOf(
+			"title" to "모임에 공유", "visibility" to "GROUP", "groupId" to groupId, "requestId" to UUID.randomUUID().toString(),
+		)
+		val last = request("POST", path, 201, groupPost, author).json()
+		request("POST", path, 403, groupPost, outsider)
+
+		assertEquals(listOf("모임에 공유", "친구에게 공유", "나의 기도"), titles(author))
+		assertEquals(listOf("모임에 공유", "친구에게 공유"), titles(follower))
+		assertEquals(listOf("친구에게 공유"), titles(follower, "?source=FOLLOWING"))
+		assertEquals(listOf("모임에 공유"), titles(follower, "?source=GROUPS"))
+		assertEquals(listOf("친구에게 공유", "나의 기도"), titles(author, "?before=${last.path("id").stringValue()}"))
+		assertTrue(titles(outsider).isEmpty())
+		request("DELETE", "$path/groups/$groupId/membership", 204, token = follower)
+		assertEquals(listOf("친구에게 공유"), titles(follower))
+		val following = request("GET", "$path/following", 200, token = follower).json()
+		request("DELETE", "$path/following/${following[0].path("id").stringValue()}", 204, token = follower)
+		assertTrue(titles(follower).isEmpty())
+	}
+
 	private fun isAvailable(field: String, value: String): Boolean =
 		request("POST", if (field == "email") "/auth/email-availability" else "/users/nickname-availability",
 			200, mapOf(field to value)).json().path("available").asBoolean()
