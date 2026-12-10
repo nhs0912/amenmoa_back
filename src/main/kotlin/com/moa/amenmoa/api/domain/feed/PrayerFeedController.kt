@@ -30,6 +30,7 @@ internal const val PRAYER_FEED_PATH = "/api/v1/prayer-feed"
 @RequestMapping(PRAYER_FEED_PATH)
 internal class PrayerFeedController(
     private val feed: PrayerFeed,
+    private val community: PrayerCommunity,
     private val interactions: PrayerTopicInteractions,
     private val avatars: PrayerAvatars,
     private val auth: AuthModeProperties,
@@ -238,6 +239,63 @@ internal class PrayerFeedController(
     fun leave(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         feed.leave(account(jwt), id)
 
+    @GetMapping("/groups/discover")
+    fun discoverGroups(@AuthenticationPrincipal jwt: Jwt) = community.publicGroups(account(jwt))
+
+    @PostMapping("/groups/{id}/membership")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun joinPublicGroup(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        community.joinPublicGroup(account(jwt), id)
+
+    @PutMapping("/groups/{id}/visibility")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun setGroupVisibility(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestBody request: GroupVisibility,
+    ) = community.setVisibility(account(jwt), id, request)
+
+    @GetMapping("/group-invitations")
+    fun invitations(@AuthenticationPrincipal jwt: Jwt) = community.invitations(account(jwt))
+
+    @PutMapping("/group-invitations/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun decideInvitation(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestBody decision: InvitationDecision,
+    ) = community.decideInvitation(account(jwt), id, decision)
+
+    @GetMapping("/groups/{id}/announcements")
+    fun announcements(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        community.announcements(account(jwt), id)
+
+    @PostMapping("/groups/{id}/announcements")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun announce(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable id: Long,
+        @RequestBody request: NewAnnouncement,
+    ) = community.announce(account(jwt), id, request)
+
+    @GetMapping("/rooms")
+    fun rooms(@AuthenticationPrincipal jwt: Jwt) = community.rooms(account(jwt))
+
+    @PostMapping("/rooms")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun createRoom(@AuthenticationPrincipal jwt: Jwt, @RequestBody room: NewPrayerRoom) =
+        community.createRoom(account(jwt), room)
+
+    @PutMapping("/rooms/{id}/presence/{session}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun updatePresence(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID) =
+        community.updatePresence(account(jwt), id, session)
+
+    @DeleteMapping("/rooms/{id}/presence/{session}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun leaveRoom(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID) =
+        community.leaveRoom(account(jwt), id, session)
+
     @ExceptionHandler(FeedFailure::class)
     fun failure(error: FeedFailure) =
         ResponseEntity.status(error.status).body(mapOf("message" to error.message))
@@ -249,7 +307,12 @@ internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED, 
 internal enum class TopicVisibility { PRIVATE, FOLLOWERS, GROUP, PUBLIC }
 internal data class FollowRequest(val nickname: String)
 internal data class JoinRequest(val inviteCode: String)
-internal data class NewGroup(val requestId: UUID, val name: String)
+internal data class NewGroup(
+    val requestId: UUID,
+    val name: String,
+    val public: Boolean = false,
+    val inviteeIds: List<Long> = emptyList(),
+)
 internal data class NewReaction(val type: String)
 internal data class NewComment(val requestId: UUID, val body: String, val parentId: Long? = null)
 internal data class NewTopic(

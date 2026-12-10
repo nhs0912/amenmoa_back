@@ -15,7 +15,7 @@ import java.util.Locale
 import java.util.UUID
 
 internal data class FollowedPerson(val id: String, val nickname: String)
-internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?)
+internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true)
 internal data class FeedMember(
     val id: String,
     val userName: String,
@@ -232,7 +232,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
 
     fun groups(account: Long): List<FeedGroup> = jdbc.query(
         """
-        SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.short_code, NULL) AS invite_code
+        SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.short_code, NULL) AS invite_code, g.is_public
         FROM prayer_group_members m JOIN prayer_groups g ON g.id = m.group_id
         WHERE m.account_id = ? ORDER BY g.name, g.id
         """.trimIndent(),
@@ -242,6 +242,8 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     @Transactional
     fun createGroup(account: Long, request: NewGroup): FeedGroup {
         val name = requiredText(request.name, 60, "모임 이름은 1~60자로 입력해 주세요.")
+        val invitees = request.inviteeIds.toSet() - account
+        if (invitees.size > 50) invalid("한 번에 최대 50명을 초대할 수 있어요.")
         val invite = UUID.randomUUID().toString().replace("-", "")
         val key = request.requestId.toString()
         repeat(5) {
@@ -249,17 +251,31 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
             val shortCode = code.take(4) + "-" + code.drop(4)
             jdbc.update(
                 """
-                INSERT INTO prayer_groups (owner_id, name, invite_code, short_code, request_id) VALUES (?, ?, ?, ?, ?)
+                INSERT INTO prayer_groups (owner_id, name, invite_code, short_code, request_id, is_public) VALUES (?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE id = id
                 """.trimIndent(),
-                account, name, invite, shortCode, key,
+                account, name, invite, shortCode, key, request.public,
             )
             val group = jdbc.query(
-                "SELECT id, name, short_code AS invite_code FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
+                "SELECT id, name, short_code AS invite_code, is_public FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
                 groupMapper, account, key,
             ).firstOrNull()
             if (group != null) {
-                addMembership(account, group.id.toLong())
+                val groupId = group.id.toLong()
+                addMembership(account, groupId)
+                for (invitee in invitees) {
+                    jdbc.update(
+                        """
+                        INSERT INTO prayer_group_invitations (group_id, account_id)
+                        SELECT ?, a.id FROM accounts a
+                        WHERE a.id = ? AND NOT EXISTS (
+                            SELECT 1 FROM prayer_group_members WHERE group_id = ? AND account_id = a.id
+                        )
+                        ON DUPLICATE KEY UPDATE decision = prayer_group_invitations.decision
+                        """.trimIndent(),
+                        groupId, invitee, groupId,
+                    )
+                }
                 return group
             }
         }
@@ -300,7 +316,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         ) invalid("모임장은 이 화면에서 모임을 나갈 수 없어요.")
     }
 
-    private fun addMembership(account: Long, group: Long) {
+    fun addMembership(account: Long, group: Long) {
         jdbc.update(
             """
             INSERT INTO prayer_group_members (account_id, group_id) VALUES (?, ?)
@@ -336,7 +352,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         val inviteRandom = SecureRandom()
         val tagCharacters = Regex("[\\p{L}\\p{M}\\p{N}_-]+")
         val groupMapper = RowMapper { row, _ ->
-            FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"))
+            FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"), row.getBoolean("is_public"))
         }
     }
 }

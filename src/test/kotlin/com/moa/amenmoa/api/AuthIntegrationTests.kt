@@ -216,6 +216,67 @@ class AuthIntegrationTests {
 	}
 
 	@Test
+	fun `모임 초대와 공지 및 기도방 참여는 해당 계정에게만 보인다`() {
+		fun user(nickname: String): Pair<String, String> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "community-test-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			val id = request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue()
+			return token to id
+		}
+
+		val (owner, _) = user("새모임장")
+		val (invited, inviteeId) = user("새모임초대")
+		val (outsider, outsiderId) = user("새모임손님")
+		val path = "/prayer-feed"
+		val create = mapOf(
+			"requestId" to UUID.randomUUID().toString(), "name" to "기도 공동체",
+			"inviteeIds" to listOf(inviteeId, outsiderId),
+		)
+		val group = request("POST", "$path/groups", 201, create, owner).json()
+		val id = group.path("id").stringValue()
+		assertFalse(group.path("public").asBoolean())
+		assertEquals(0, request("GET", "$path/groups/discover", 200, token = outsider).json().size())
+		val invite = "$path/group-invitations/$id"
+		request("PUT", invite, 404, mapOf("accept" to true), owner)
+		assertEquals(id, request("GET", "$path/group-invitations", 200, token = invited).json()[0].path("id").stringValue())
+		request("PUT", invite, 204, mapOf("accept" to false), outsider)
+		request("PUT", invite, 409, mapOf("accept" to true), outsider)
+		request("PUT", invite, 204, mapOf("accept" to true), invited)
+		request("PUT", invite, 204, mapOf("accept" to true), invited)
+		assertEquals(0, request("GET", "$path/group-invitations", 200, token = invited).json().size())
+		assertEquals(id, request("GET", "$path/groups", 200, token = invited).json()[0].path("id").stringValue())
+
+		val announcementPath = "$path/groups/$id/announcements"
+		val announcement = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "오늘 모임 공지")
+		request("POST", announcementPath, 404, announcement, invited)
+		request("POST", announcementPath, 204, announcement, owner)
+		assertEquals("오늘 모임 공지", request("GET", announcementPath, 200, token = invited).json()[0].path("body").stringValue())
+		request("GET", announcementPath, 404, token = outsider)
+		request("PUT", "$path/groups/$id/visibility", 404, mapOf("public" to true), invited)
+		request("PUT", "$path/groups/$id/visibility", 204, mapOf("public" to true), owner)
+
+		val rooms = "$path/rooms"
+		val room = request("POST", rooms, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "조용한 기도",
+			"groupIds" to listOf(id), "goalMinutes" to 30,
+		), owner).json()
+		val roomId = room.path("id").stringValue()
+		assertEquals(30, room.path("goalMinutes").intValue())
+		assertEquals(0, request("GET", rooms, 200, token = outsider).json().size())
+		val presence = "$rooms/$roomId/presence/${UUID.randomUUID()}"
+		request("PUT", presence, 404, token = outsider)
+		request("PUT", presence, 204, token = invited)
+		request("PUT", presence, 204, token = invited)
+		assertEquals(1, request("GET", rooms, 200, token = owner).json()[0].path("activeCount").intValue())
+		request("DELETE", presence, 204, token = invited)
+		assertEquals(0, request("GET", rooms, 200, token = owner).json()[0].path("activeCount").intValue())
+		assertEquals(id, request("GET", "$path/groups/discover", 200, token = outsider).json()[0].path("id").stringValue())
+		request("POST", "$path/groups/$id/membership", 204, token = outsider)
+		assertEquals(roomId, request("GET", rooms, 200, token = outsider).json()[0].path("id").stringValue())
+	}
+
+	@Test
 	fun `기도제목의 반응 댓글 리포스트 저장 태그는 공개 범위를 지킨다`() {
 		fun user(nickname: String): String {
 			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "interactions-password")

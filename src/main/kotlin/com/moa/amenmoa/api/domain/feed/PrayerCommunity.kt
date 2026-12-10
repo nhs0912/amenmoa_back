@@ -1,0 +1,232 @@
+package com.moa.amenmoa.api.domain.feed
+
+import org.springframework.dao.DuplicateKeyException
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.core.RowMapper
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.util.UUID
+
+internal data class GroupInvitation(val id: String, val name: String, val inviter: String)
+internal data class InvitationDecision(val accept: Boolean)
+internal data class GroupVisibility(val public: Boolean)
+internal data class NewAnnouncement(val requestId: UUID, val body: String)
+internal data class GroupAnnouncement(val id: String, val body: String, val createdAt: String)
+internal data class NewPrayerRoom(
+    val requestId: UUID,
+    val title: String,
+    val goalMinutes: Int? = null,
+    val startsAt: Instant? = null,
+    val endsAt: Instant? = null,
+    val guestIds: List<Long> = emptyList(),
+    val groupIds: List<Long> = emptyList(),
+)
+internal data class PrayerRoom(
+    val id: String,
+    val title: String,
+    val goalMinutes: Int?,
+    val startsAt: String?,
+    val endsAt: String?,
+    val activeCount: Int,
+    val open: Boolean,
+)
+
+@Service
+internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed: PrayerFeed) {
+    fun publicGroups(viewer: Long): List<FeedGroup> = jdbc.query(
+        """
+        SELECT g.id, g.name FROM prayer_groups g
+        WHERE g.is_public AND NOT EXISTS (
+            SELECT 1 FROM prayer_group_members m WHERE m.group_id = g.id AND m.account_id = ?
+        )
+        ORDER BY g.id DESC LIMIT 50
+        """.trimIndent(),
+        { row, _ -> FeedGroup(row.getString("id"), row.getString("name"), null, public = true, joined = false) },
+        viewer,
+    )
+
+    @Transactional
+    fun joinPublicGroup(viewer: Long, group: Long) {
+        val available = jdbc.query(
+            "SELECT id FROM prayer_groups WHERE id = ? AND is_public FOR SHARE",
+            { row, _ -> row.getLong(1) }, group,
+        ).isNotEmpty()
+        if (!available) unavailableGroup()
+        jdbc.update(
+            "UPDATE prayer_group_invitations SET decision = 'ACCEPTED' WHERE group_id = ? AND account_id = ? AND decision IS NULL",
+            group, viewer,
+        )
+        feed.addMembership(viewer, group)
+    }
+
+    @Transactional
+    fun setVisibility(viewer: Long, group: Long, request: GroupVisibility) {
+        if (!ownsGroup(viewer, group)) unavailableGroup()
+        jdbc.update("UPDATE prayer_groups SET is_public = ? WHERE id = ?", request.public, group)
+    }
+
+    fun invitations(viewer: Long): List<GroupInvitation> = jdbc.query(
+        """
+        SELECT g.id, g.name, a.nickname
+        FROM prayer_group_invitations i
+        JOIN prayer_groups g ON g.id = i.group_id
+        JOIN accounts a ON a.id = g.owner_id
+        WHERE i.account_id = ? AND i.decision IS NULL
+          AND NOT EXISTS (SELECT 1 FROM prayer_group_members m WHERE m.group_id = g.id AND m.account_id = i.account_id)
+        ORDER BY i.created_at DESC, g.id DESC LIMIT 50
+        """.trimIndent(),
+        { row, _ -> GroupInvitation(row.getString("id"), row.getString("name"), row.getString("nickname")) },
+        viewer,
+    )
+
+    @Transactional
+    fun decideInvitation(viewer: Long, group: Long, request: InvitationDecision) {
+        val status = if (request.accept) "ACCEPTED" else "DECLINED"
+        val invitation = jdbc.query(
+            "SELECT COALESCE(decision, 'PENDING') FROM prayer_group_invitations WHERE group_id = ? AND account_id = ? FOR UPDATE",
+            { row, _ -> row.getString(1) }, group, viewer,
+        ).firstOrNull() ?: unavailableGroup()
+        if (invitation == status) return
+        if (invitation != "PENDING") throw FeedFailure(HttpStatus.CONFLICT, "이미 응답한 초대예요.")
+        if (request.accept) feed.addMembership(viewer, group)
+        jdbc.update("UPDATE prayer_group_invitations SET decision = ? WHERE group_id = ? AND account_id = ?", status, group, viewer)
+    }
+
+    @Transactional(readOnly = true)
+    fun announcements(viewer: Long, group: Long): List<GroupAnnouncement> {
+        if (!member(viewer, group)) unavailableGroup()
+        return jdbc.query(
+            "SELECT id, body, created_at FROM prayer_group_announcements WHERE group_id = ? ORDER BY id DESC LIMIT 20",
+            { row, _ -> GroupAnnouncement(row.getString("id"), row.getString("body"), row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString()) },
+            group,
+        )
+    }
+
+    @Transactional
+    fun announce(viewer: Long, group: Long, request: NewAnnouncement) {
+        if (!ownsGroup(viewer, group)) unavailableGroup()
+        val body = request.body.trim()
+        if (body.length !in 1..1000) invalid("공지사항을 1~1000자로 입력해 주세요.")
+        jdbc.update(
+            """
+            INSERT INTO prayer_group_announcements (group_id, request_id, body, created_at)
+            VALUES (?, ?, ?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE id = id
+            """.trimIndent(), group, request.requestId.toString(), body,
+        )
+    }
+
+    fun rooms(viewer: Long): List<PrayerRoom> = jdbc.query(
+        "$roomSelect WHERE $roomAccess AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) " +
+            "ORDER BY active_count DESC, r.id DESC LIMIT 100",
+        roomMapper, viewer, viewer, viewer,
+    )
+
+    @Transactional
+    fun createRoom(viewer: Long, request: NewPrayerRoom): PrayerRoom {
+        val title = request.title.trim()
+        if (title.length !in 1..80) invalid("기도방 이름을 1~80자로 입력해 주세요.")
+        if (request.goalMinutes != null && request.goalMinutes !in 1..1440) invalid("목표 시간은 1~1440분으로 입력해 주세요.")
+        val groups = request.groupIds.toSortedSet()
+        val guests = request.guestIds.toSortedSet() - viewer
+        if (groups.size > 20 || guests.size > 50) invalid("모임은 최대 20개, 친구는 최대 50명까지 추가할 수 있어요.")
+        for (group in groups) if (!member(viewer, group, lock = true)) unavailableGroup()
+        val now = Instant.now()
+        if (request.endsAt != null && !request.endsAt.isAfter(maxOf(now, request.startsAt ?: now))) {
+            invalid("종료 시간은 지금과 시작 시간보다 뒤로 설정해 주세요.")
+        }
+        val key = request.requestId.toString()
+        val created = try {
+            jdbc.update(
+                """
+                INSERT INTO prayer_rooms (owner_id, request_id, title, goal_minutes, restricted, starts_at, ends_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """.trimIndent(), viewer, key, title, request.goalMinutes, guests.isNotEmpty() || groups.isNotEmpty(),
+                request.startsAt?.let { LocalDateTime.ofInstant(it, ZoneOffset.UTC) },
+                request.endsAt?.let { LocalDateTime.ofInstant(it, ZoneOffset.UTC) },
+            )
+            true
+        } catch (_: DuplicateKeyException) {
+            false
+        }
+        val id = jdbc.queryForObject(
+            "SELECT id FROM prayer_rooms WHERE owner_id = ? AND request_id = ? FOR UPDATE",
+            Long::class.java, viewer, key,
+        )!!
+        if (!created) return jdbc.query("$roomSelect WHERE r.id = ?", roomMapper, id).single()
+        for (group in groups) jdbc.update(
+            "INSERT INTO prayer_room_groups (room_id, group_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE group_id = prayer_room_groups.group_id",
+            id, group,
+        )
+        for (guest in guests) jdbc.update(
+            "INSERT INTO prayer_room_guests (room_id, account_id) SELECT ?, id FROM accounts WHERE id = ? " +
+                "ON DUPLICATE KEY UPDATE account_id = prayer_room_guests.account_id",
+            id, guest,
+        )
+        return jdbc.query("$roomSelect WHERE r.id = ?", roomMapper, id).single()
+    }
+
+    @Transactional
+    fun updatePresence(viewer: Long, room: Long, session: UUID) {
+        val available = jdbc.query(
+            "SELECT r.id FROM prayer_rooms r WHERE r.id = ? AND $roomAccess AND $roomOpen FOR SHARE",
+            { row, _ -> row.getLong(1) }, room, viewer, viewer, viewer,
+        ).isNotEmpty()
+        if (!available) throw FeedFailure(HttpStatus.NOT_FOUND, "참여할 수 있는 기도방이 아니에요.")
+        jdbc.update(
+            """
+            INSERT INTO prayer_room_presence (room_id, account_id, session_id, expires_at)
+            VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND))
+            ON DUPLICATE KEY UPDATE expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND)
+            """.trimIndent(), room, viewer, session.toString(),
+        )
+    }
+
+    fun leaveRoom(viewer: Long, room: Long, session: UUID) {
+        jdbc.update("DELETE FROM prayer_room_presence WHERE room_id = ? AND account_id = ? AND session_id = ?", room, viewer, session.toString())
+    }
+
+    private fun ownsGroup(viewer: Long, group: Long): Boolean = jdbc.query(
+        "SELECT id FROM prayer_groups WHERE id = ? AND owner_id = ? FOR UPDATE",
+        { row, _ -> row.getLong(1) }, group, viewer,
+    ).isNotEmpty()
+
+    private fun member(viewer: Long, group: Long, lock: Boolean = false): Boolean {
+        val sql = "SELECT 1 FROM prayer_group_members WHERE account_id = ? AND group_id = ?"
+        return jdbc.query(if (lock) "$sql FOR SHARE" else sql, { row, _ -> row.getInt(1) }, viewer, group).isNotEmpty()
+    }
+
+    private fun unavailableGroup(): Nothing = throw FeedFailure(HttpStatus.NOT_FOUND, "모임을 찾을 수 없어요.")
+    private fun invalid(message: String): Nothing = throw FeedFailure(HttpStatus.BAD_REQUEST, message)
+
+    private companion object {
+        const val roomAccess = """
+            (NOT r.restricted OR r.owner_id = ?
+                OR EXISTS (SELECT 1 FROM prayer_room_guests p WHERE p.room_id = r.id AND p.account_id = ?)
+                OR EXISTS (SELECT 1 FROM prayer_room_groups g JOIN prayer_group_members m ON m.group_id = g.group_id
+                           WHERE g.room_id = r.id AND m.account_id = ?))
+        """
+        const val roomOpen = """
+            ((r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(6))
+                AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)))
+        """
+        const val roomSelect = """
+            SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, $roomOpen AS room_open,
+                (SELECT COUNT(DISTINCT p.account_id) FROM prayer_room_presence p
+                 WHERE p.room_id = r.id AND p.expires_at > UTC_TIMESTAMP(6)) AS active_count
+            FROM prayer_rooms r
+        """
+        val roomMapper = RowMapper { row, _ ->
+            PrayerRoom(
+                row.getString("id"), row.getString("title"),
+                row.getObject("goal_minutes", Int::class.javaObjectType),
+                row.getObject("starts_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
+                row.getObject("ends_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
+                row.getInt("active_count"), row.getBoolean("room_open"),
+            )
+        }
+    }
+}
