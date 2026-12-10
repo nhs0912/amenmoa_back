@@ -87,7 +87,8 @@ internal class PrayerFeedController(
         @PathVariable id: Long,
         @RequestParam(required = false) comment: Long?,
         @RequestParam(required = false) before: Long?,
-    ) = feed.heartMembers(account(jwt), id, comment, before)
+        @RequestParam(required = false) q: String?,
+    ) = feed.heartMembers(account(jwt), id, comment, before, q)
 
     @PutMapping("/{id}/reaction")
     fun react(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewReaction) =

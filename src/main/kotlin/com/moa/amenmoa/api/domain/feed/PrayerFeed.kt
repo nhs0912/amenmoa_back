@@ -47,8 +47,8 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         topics.prayerParticipants(account, topic, before)
 
     @Transactional(readOnly = true)
-    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?): PrayerParticipantPage =
-        topics.heartMembers(account, topic, comment, before)
+    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?, query: String?): PrayerParticipantPage =
+        topics.heartMembers(account, topic, comment, before, query)
 
     @Transactional(readOnly = true)
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage {

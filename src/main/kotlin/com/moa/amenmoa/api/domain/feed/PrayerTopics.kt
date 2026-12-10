@@ -8,7 +8,10 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
-internal data class PrayerParticipant(val id: String, val nickname: String, val name: String?, val avatarVersion: String?)
+internal data class PrayerParticipant(
+    val id: String, val nickname: String, val name: String?, val avatarVersion: String?,
+    val mine: Boolean = false, val followed: Boolean = false,
+)
 internal data class PrayerParticipantPage(val items: List<PrayerParticipant>, val nextBefore: String?)
 internal data class FeedTopic(
     val id: String,
@@ -105,25 +108,27 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         if (!visible) inaccessible()
     }
 
-    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?): PrayerParticipantPage {
+    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?, query: String?): PrayerParticipantPage {
         requireReadable(account, topic, showHearts = comment == null)
-        val rows = if (comment == null) jdbc.query(
+        val source = if (comment == null) "prayer_topic_reactions h" else
+            "prayer_topic_comment_hearts h JOIN prayer_topic_comments c ON c.id = h.comment_id"
+        val condition = if (comment == null) "h.topic_id = ? AND h.reaction_code = 'HEART'" else "c.topic_id = ? AND c.id = ?"
+        val target: List<Long> = if (comment == null) listOf(topic) else listOf(topic, comment)
+        val term = query.orEmpty().trim().removePrefix("@").take(50)
+        val rows = jdbc.query(
             """
-            SELECT h.account_id, a.nickname, a.name, a.avatar_version
-            FROM prayer_topic_reactions h JOIN accounts a ON a.id = h.account_id
-            WHERE h.topic_id = ? AND h.reaction_code = 'HEART' AND h.account_id < ?
+            SELECT h.account_id, a.nickname, a.name, a.avatar_version,
+                a.id = ? AS mine, f.followed_id IS NOT NULL AS followed
+            FROM $source JOIN accounts a ON a.id = h.account_id
+            LEFT JOIN prayer_follows f ON f.follower_id = ? AND f.followed_id = a.id
+            WHERE $condition AND h.account_id < ?
+                AND (? = '' OR LOCATE(?, a.nickname) > 0 OR LOCATE(?, a.name) > 0)
             ORDER BY h.account_id DESC LIMIT ?
             """.trimIndent(),
-            participantMapper, topic, before ?: Long.MAX_VALUE, pageSize + 1,
-        ) else jdbc.query(
-            """
-            SELECT h.account_id, a.nickname, a.name, a.avatar_version
-            FROM prayer_topic_comment_hearts h JOIN accounts a ON a.id = h.account_id
-            JOIN prayer_topic_comments c ON c.id = h.comment_id
-            WHERE c.topic_id = ? AND c.id = ? AND h.account_id < ?
-            ORDER BY h.account_id DESC LIMIT ?
-            """.trimIndent(),
-            participantMapper, topic, comment, before ?: Long.MAX_VALUE, pageSize + 1,
+            { row, index -> participantMapper.mapRow(row, index)!!.copy(
+                mine = row.getBoolean("mine"), followed = row.getBoolean("followed"),
+            ) },
+            account, account, *target.toTypedArray(), before ?: Long.MAX_VALUE, term, term, term, pageSize + 1,
         )
         val page = rows.take(pageSize)
         return PrayerParticipantPage(page, if (rows.size > pageSize) page.last().id else null)
