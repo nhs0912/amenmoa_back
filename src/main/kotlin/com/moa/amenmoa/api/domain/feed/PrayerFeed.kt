@@ -47,6 +47,10 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         topics.prayerParticipants(account, topic, before)
 
     @Transactional(readOnly = true)
+    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?): PrayerParticipantPage =
+        topics.heartMembers(account, topic, comment, before)
+
+    @Transactional(readOnly = true)
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage {
         if (!isGroupMember(account, group)) {
             throw FeedFailure(HttpStatus.NOT_FOUND, "가입한 모임을 찾을 수 없어요.")

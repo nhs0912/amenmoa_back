@@ -20,16 +20,21 @@ internal data class PrayerRecord(
     val note: String,
     val kind: String,
     val topicId: Long? = null,
+    val topicAuthor: String? = null,
+    val startedAt: String? = null,
 )
 
 @Service
 internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics: PrayerTopics) {
     fun list(account: Long): List<PrayerRecord> = jdbc.query(
         """
-        SELECT entry_id, title, seconds, prayed_at, note, kind
-        FROM prayer_records
-        WHERE account_id = ? AND deleted_at IS NULL
-        ORDER BY prayed_at DESC, entry_id DESC
+        SELECT r.entry_id, r.title, r.seconds, r.prayed_at, r.note, r.kind, r.started_at,
+            t.id AS topic_id, a.nickname AS topic_author
+        FROM prayer_records r
+        LEFT JOIN prayer_feed_topics t ON t.id = r.topic_id AND (${PrayerTopics.accessFor("r.account_id")})
+        LEFT JOIN accounts a ON a.id = t.author_id
+        WHERE r.account_id = ? AND r.deleted_at IS NULL
+        ORDER BY r.prayed_at DESC, r.entry_id DESC
         """.trimIndent(),
         { row, _ ->
             PrayerRecord(
@@ -39,6 +44,9 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
                 date = row.getObject("prayed_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
                 note = row.getString("note"),
                 kind = row.getString("kind"),
+                topicId = row.getObject("topic_id", java.lang.Long::class.java)?.toLong(),
+                topicAuthor = row.getString("topic_author"),
+                startedAt = row.getObject("started_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
             )
         },
         account,
@@ -77,7 +85,7 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
             VALUES (?, ?, UTC_TIMESTAMP(6))
             ON DUPLICATE KEY UPDATE
                 deleted_at = COALESCE(deleted_at, UTC_TIMESTAMP(6)),
-                title = NULL, seconds = NULL, prayed_at = NULL, note = NULL, kind = NULL, topic_id = NULL
+                title = NULL, seconds = NULL, prayed_at = NULL, note = NULL, kind = NULL, topic_id = NULL, started_at = NULL
             """.trimIndent(),
             account, id,
         )
@@ -95,9 +103,18 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
             invalid("기도 날짜를 확인해 주세요.")
         }
         if (date < earliestDate || date >= endOfDateRange) invalid("기도 날짜를 확인해 주세요.")
+        val startedAt = record.startedAt?.let {
+            val instant = try {
+                Instant.parse(it)
+            } catch (_: DateTimeException) {
+                invalid("기도 시작 시간을 확인해 주세요.")
+            }
+            if (instant < earliestDate || instant > date) invalid("기도 시작 시간을 확인해 주세요.")
+            LocalDateTime.ofInstant(instant, ZoneOffset.UTC)
+        }
         return arrayOf(
             account, record.id, record.title, seconds,
-            LocalDateTime.ofInstant(date, ZoneOffset.UTC), record.note, record.kind, topicId,
+            LocalDateTime.ofInstant(date, ZoneOffset.UTC), record.note, record.kind, topicId, startedAt,
         )
     }
 
@@ -112,8 +129,8 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
         val earliestDate: Instant = Instant.parse("1000-01-01T00:00:00Z")
         val endOfDateRange: Instant = Instant.parse("+10000-01-01T00:00:00Z")
         const val insertRecord = """
-            INSERT INTO prayer_records (account_id, entry_id, title, seconds, prayed_at, note, kind, topic_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO prayer_records (account_id, entry_id, title, seconds, prayed_at, note, kind, topic_id, started_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE entry_id = prayer_records.entry_id
         """
     }

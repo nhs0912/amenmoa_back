@@ -339,6 +339,15 @@ class AuthIntegrationTests {
 			assertEquals("HEART", liked.path("myReaction").stringValue())
 			assertEquals(1L, liked.path("reactionCounts").path("HEART").longValue())
 		}
+		request("GET", "$target/hearts", 404, token = outsider)
+		assertEquals("기도제목친구", request("GET", "$target/hearts", 200, token = author)
+			.json().path("items")[0].path("nickname").stringValue())
+		assertEquals("기도제목친구", request("GET", target, 200, token = author)
+			.json().path("followedHearts")[0].path("nickname").stringValue())
+		request("PUT", "$target/settings", 200, mapOf("hideLikeCount" to true), author)
+		request("GET", "$target/hearts", 404, token = reader)
+		assertEquals(0, request("GET", target, 200, token = author).json().path("followedHearts").size())
+		request("PUT", "$target/settings", 200, mapOf("hideLikeCount" to false), author)
 		assertTrue(request("DELETE", "$target/reaction", 200, token = reader).json().path("myReaction").isNull)
 
 		val comment = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "함께 기도할게요")
@@ -359,6 +368,8 @@ class AuthIntegrationTests {
 			assertEquals(1L, request("PUT", heart, 200, token = author).json().path("heartCount").longValue())
 		}
 		val seen = request("GET", "$target/comments", 200, token = reader).json().path("items")[0]
+		assertEquals("기도제목주인", request("GET", "$target/hearts?comment=$commentId", 200, token = reader)
+			.json().path("items")[0].path("nickname").stringValue())
 		assertEquals(1L, seen.path("heartCount").longValue())
 		assertFalse(seen.path("hearted").asBoolean())
 		assertEquals(0L, request("DELETE", heart, 200, token = author).json().path("heartCount").longValue())
@@ -441,7 +452,11 @@ class AuthIntegrationTests {
 		request("GET", "$target/prayer-participants", 404, token = other)
 		request("POST", records, 404, entry("hidden-topic", 60), other)
 		request("POST", "/prayer-feed/following", 204, mapOf("nickname" to "참여기도제목주인"), participant)
-		repeat(2) { request("POST", records, 204, entry("linked-first", 75), participant) }
+		val startedAt = "2026-12-09T01:57:23Z"
+		repeat(2) { request("POST", records, 204, entry("linked-first", 75) + ("startedAt" to startedAt), participant) }
+		val ownRecords = request("GET", records, 200, token = participant).json()
+		assertEquals("참여기도제목주인", ownRecords[0].path("topicAuthor").stringValue())
+		assertEquals(startedAt, ownRecords[0].path("startedAt").stringValue())
 		request("POST", records, 204, entry("linked-second", 45), participant)
 		request("POST", records, 204, entry("linked-author", 60), author)
 		request("POST", records, 204, entry("instant-finish", 0), author)

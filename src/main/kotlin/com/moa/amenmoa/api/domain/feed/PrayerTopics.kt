@@ -26,6 +26,7 @@ internal data class FeedTopic(
     val createdAt: String,
     val tags: List<String> = emptyList(),
     val reactionCounts: Map<String, Long> = emptyMap(),
+    val followedHearts: List<PrayerParticipant> = emptyList(),
     val myReaction: String?,
     val commentCount: Long,
     val repostCount: Long,
@@ -78,30 +79,54 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             """.trimIndent(),
             topicMapper, account, before ?: Long.MAX_VALUE, *filters, pageSize + 1,
         )
-        val page = withDetails(rows.take(pageSize))
+        val page = withDetails(account, rows.take(pageSize))
         return FeedPage(page, if (rows.size > pageSize) page.last().id else null)
     }
 
     fun byRequest(account: Long, key: String): FeedTopic? =
-        withDetails(jdbc.query(
+        withDetails(account, jdbc.query(
             "${topicSelect()} WHERE t.author_id = $viewer AND t.request_id = ?",
             topicMapper, account, key,
         )).firstOrNull()
 
-    fun byId(account: Long, id: Long): FeedTopic = withDetails(jdbc.query(
+    fun byId(account: Long, id: Long): FeedTopic = withDetails(account, jdbc.query(
         "${topicSelect()} WHERE t.id = ? AND (${accessFor(viewer)})",
         topicMapper, account, id,
     )).firstOrNull() ?: inaccessible()
 
-    fun requireReadable(account: Long, id: Long) {
+    fun requireReadable(account: Long, id: Long, showHearts: Boolean = false) {
         val visible = jdbc.query(
             """
             SELECT t.id FROM prayer_feed_topics t CROSS JOIN (SELECT CAST(? AS SIGNED) AS account_id) viewer
-            WHERE t.id = ? AND (${accessFor(viewer)})
+            WHERE t.id = ? AND (${accessFor(viewer)}) AND (? = FALSE OR t.hide_like_count = FALSE)
             """.trimIndent(),
-            { _, _ -> true }, account, id,
+            { _, _ -> true }, account, id, showHearts,
         ).isNotEmpty()
         if (!visible) inaccessible()
+    }
+
+    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?): PrayerParticipantPage {
+        requireReadable(account, topic, showHearts = comment == null)
+        val rows = if (comment == null) jdbc.query(
+            """
+            SELECT h.account_id, a.nickname, a.name, a.avatar_version
+            FROM prayer_topic_reactions h JOIN accounts a ON a.id = h.account_id
+            WHERE h.topic_id = ? AND h.reaction_code = 'HEART' AND h.account_id < ?
+            ORDER BY h.account_id DESC LIMIT ?
+            """.trimIndent(),
+            participantMapper, topic, before ?: Long.MAX_VALUE, pageSize + 1,
+        ) else jdbc.query(
+            """
+            SELECT h.account_id, a.nickname, a.name, a.avatar_version
+            FROM prayer_topic_comment_hearts h JOIN accounts a ON a.id = h.account_id
+            JOIN prayer_topic_comments c ON c.id = h.comment_id
+            WHERE c.topic_id = ? AND c.id = ? AND h.account_id < ?
+            ORDER BY h.account_id DESC LIMIT ?
+            """.trimIndent(),
+            participantMapper, topic, comment, before ?: Long.MAX_VALUE, pageSize + 1,
+        )
+        val page = rows.take(pageSize)
+        return PrayerParticipantPage(page, if (rows.size > pageSize) page.last().id else null)
     }
 
     fun prayerParticipants(account: Long, topic: Long, before: Long?): PrayerParticipantPage {
@@ -114,7 +139,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             GROUP BY r.account_id, a.nickname, a.name, a.avatar_version
             ORDER BY r.account_id DESC LIMIT ?
             """.trimIndent(),
-            { row, _ -> PrayerParticipant(row.getString("account_id"), row.getString("nickname"), row.getString("name"), row.getString("avatar_version")) },
+            participantMapper,
             topic, before ?: Long.MAX_VALUE, pageSize + 1,
         )
         val page = rows.take(pageSize)
@@ -156,13 +181,28 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         return topic.visibility
     }
 
-    private fun withDetails(rows: List<FeedTopic>): List<FeedTopic> {
+    private fun withDetails(account: Long, rows: List<FeedTopic>): List<FeedTopic> {
         if (rows.isEmpty()) return rows
         val ids = rows.map { it.id.toLong() }.toTypedArray()
         val placeholders = ids.joinToString(", ") { "?" }
         val tags = jdbc.query(
             "SELECT topic_id, tag_label FROM prayer_topic_tags WHERE topic_id IN ($placeholders) ORDER BY position",
             { row, _ -> row.getString("topic_id") to row.getString("tag_label") }, *ids,
+        ).groupBy({ it.first }, { it.second })
+        val followedHearts = jdbc.query(
+            """
+            SELECT * FROM (
+                SELECT h.topic_id, h.account_id, a.nickname, a.name, a.avatar_version,
+                    ROW_NUMBER() OVER (PARTITION BY h.topic_id ORDER BY h.account_id DESC) AS position_in_topic
+                FROM prayer_topic_reactions h
+                JOIN prayer_follows f ON f.followed_id = h.account_id AND f.follower_id = ?
+                JOIN accounts a ON a.id = h.account_id
+                WHERE h.topic_id IN ($placeholders) AND h.reaction_code = 'HEART'
+            ) hearts WHERE position_in_topic <= 2
+            ORDER BY topic_id, position_in_topic
+            """.trimIndent(),
+            { row, index -> row.getString("topic_id") to participantMapper.mapRow(row, index)!! },
+            account, *ids,
         ).groupBy({ it.first }, { it.second })
         val reactions = jdbc.query(
             """
@@ -187,6 +227,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             topic.copy(
                 tags = tags[topic.id].orEmpty(),
                 reactionCounts = if (topic.hideLikeCount) emptyMap() else reactions[topic.id].orEmpty().toMap(),
+                followedHearts = if (topic.hideLikeCount) emptyList() else followedHearts[topic.id].orEmpty(),
                 prayerParticipantCount = prayer?.first ?: 0,
                 prayerSeconds = prayer?.second ?: 0,
             )
@@ -200,9 +241,12 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         val commentsEnabled: Boolean,
     )
 
-    private companion object {
-        const val pageSize = 20
-        const val viewer = "viewer.account_id"
+    companion object {
+        private const val pageSize = 20
+        private const val viewer = "viewer.account_id"
+        private val participantMapper = RowMapper { row, _ ->
+            PrayerParticipant(row.getString("account_id"), row.getString("nickname"), row.getString("name"), row.getString("avatar_version"))
+        }
 
         fun inaccessible(): Nothing = throw FeedFailure(HttpStatus.NOT_FOUND, "기도제목을 찾을 수 없어요.")
 
