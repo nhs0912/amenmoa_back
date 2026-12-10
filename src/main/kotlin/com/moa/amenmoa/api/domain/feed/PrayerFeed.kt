@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
+import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
@@ -187,6 +188,16 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         "$memberSelect WHERE a.id = ?", memberMapper(viewer), viewer, id,
     ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "회원 프로필을 찾지 못했어요.")
 
+    fun searchMembers(viewer: Long, query: String): List<FeedMember> {
+        val term = query.trim().removePrefix("@").take(50)
+        if (term.isBlank()) return emptyList()
+        return jdbc.query(
+            "$memberSelect WHERE a.id <> ? AND (LOCATE(?, a.nickname) > 0 OR LOCATE(?, a.name) > 0) " +
+                "ORDER BY a.nickname, a.id LIMIT 20",
+            memberMapper(viewer), viewer, viewer, term, term,
+        )
+    }
+
     @Transactional(readOnly = true)
     fun connections(viewer: Long, id: Long, list: ConnectionList, before: Long?): ConnectionPage {
         member(viewer, id)
@@ -221,7 +232,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
 
     fun groups(account: Long): List<FeedGroup> = jdbc.query(
         """
-        SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.invite_code, NULL) AS invite_code
+        SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.short_code, NULL) AS invite_code
         FROM prayer_group_members m JOIN prayer_groups g ON g.id = m.group_id
         WHERE m.account_id = ? ORDER BY g.name, g.id
         """.trimIndent(),
@@ -233,28 +244,43 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         val name = requiredText(request.name, 60, "모임 이름은 1~60자로 입력해 주세요.")
         val invite = UUID.randomUUID().toString().replace("-", "")
         val key = request.requestId.toString()
-        jdbc.update(
-            """
-            INSERT INTO prayer_groups (owner_id, name, invite_code, request_id) VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE id = id
-            """.trimIndent(),
-            account, name, invite, key,
-        )
-        val group = jdbc.query(
-            "SELECT id, name, invite_code FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
-            groupMapper, account, key,
-        ).single()
-        addMembership(account, group.id.toLong())
-        return group
+        repeat(5) {
+            val code = inviteRandom.nextLong(1L shl 40).toString(32).padStart(8, '0').uppercase(Locale.ROOT)
+            val shortCode = code.take(4) + "-" + code.drop(4)
+            jdbc.update(
+                """
+                INSERT INTO prayer_groups (owner_id, name, invite_code, short_code, request_id) VALUES (?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE id = id
+                """.trimIndent(),
+                account, name, invite, shortCode, key,
+            )
+            val group = jdbc.query(
+                "SELECT id, name, short_code AS invite_code FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
+                groupMapper, account, key,
+            ).firstOrNull()
+            if (group != null) {
+                addMembership(account, group.id.toLong())
+                return group
+            }
+        }
+        throw FeedFailure(HttpStatus.SERVICE_UNAVAILABLE, "초대 코드를 만들지 못했어요. 다시 시도해 주세요.")
     }
 
     @Transactional
     fun join(account: Long, inviteCode: String) {
-        val code = inviteCode.trim().lowercase(Locale.ROOT)
-        if (!code.matches(Regex("[0-9a-f]{32}"))) invalid("모임 초대 코드를 확인해 주세요.")
+        val input = inviteCode.trim().lowercase(Locale.ROOT)
+        val code = input.replace("-", "")
+        val column = when {
+            input.matches(Regex("[0-9a-f]{32}")) -> "invite_code"
+            input.matches(Regex("[0-9a-v]{4}-?[0-9a-v]{4}")) -> "short_code"
+            else -> invalid("모임 초대 코드를 확인해 주세요.")
+        }
+        val normalized = if (column == "short_code") {
+            (code.take(4) + "-" + code.drop(4)).uppercase(Locale.ROOT)
+        } else code
         val id = jdbc.query(
-            "SELECT id FROM prayer_groups WHERE invite_code = ? FOR SHARE",
-            { row, _ -> row.getLong("id") }, code,
+            "SELECT id FROM prayer_groups WHERE $column = ? FOR SHARE",
+            { row, _ -> row.getLong("id") }, normalized,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "초대 코드에 해당하는 모임이 없어요.")
         addMembership(account, id)
     }
@@ -307,6 +333,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     private fun invalid(message: String): Nothing = throw FeedFailure(HttpStatus.BAD_REQUEST, message)
 
     private companion object {
+        val inviteRandom = SecureRandom()
         val tagCharacters = Regex("[\\p{L}\\p{M}\\p{N}_-]+")
         val groupMapper = RowMapper { row, _ ->
             FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"))

@@ -19,6 +19,8 @@ internal data class FeedComment(
     val mine: Boolean,
     val body: String,
     val createdAt: String,
+    val parentId: String?,
+    val parentAuthor: String?,
 )
 
 internal data class FeedCommentPage(val items: List<FeedComment>, val nextBefore: String?)
@@ -89,12 +91,24 @@ internal class PrayerTopicInteractions(
             throw FeedFailure(HttpStatus.BAD_REQUEST, "댓글은 1~1000자로 입력해 주세요.")
         }
         val key = request.requestId.toString()
+        val existing = jdbc.query(
+            "$commentSelect WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
+            commentMapper(account), account, id, account, key,
+        ).firstOrNull()
+        if (existing != null) return existing
+        request.parentId?.let { parent ->
+            val valid = jdbc.query(
+                "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND parent_id IS NULL FOR SHARE",
+                { _, _ -> true }, parent, id,
+            ).isNotEmpty()
+            if (!valid) throw FeedFailure(HttpStatus.NOT_FOUND, "답글을 달 댓글을 찾을 수 없어요.")
+        }
         jdbc.update(
             """
-            INSERT INTO prayer_topic_comments (topic_id, author_id, request_id, body, created_at)
-            VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE id = id
+            INSERT INTO prayer_topic_comments (topic_id, author_id, request_id, body, parent_id, created_at)
+            VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE id = id
             """.trimIndent(),
-            id, account, key, body,
+            id, account, key, body, request.parentId,
         )
         return jdbc.query(
             "$commentSelect WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
@@ -157,9 +171,12 @@ internal class PrayerTopicInteractions(
         const val pageSize = 20
         const val commentSelect = """
             SELECT c.id, c.author_id, c.body, c.created_at, a.nickname, a.name, a.avatar_version,
+                c.parent_id, pa.nickname AS parent_author,
                 (SELECT COUNT(*) FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id) AS heart_count,
                 EXISTS (SELECT 1 FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.account_id = ?) AS hearted
             FROM prayer_topic_comments c JOIN accounts a ON a.id = c.author_id
+            LEFT JOIN prayer_topic_comments pc ON pc.id = c.parent_id
+            LEFT JOIN accounts pa ON pa.id = pc.author_id
         """
 
         fun commentMapper(account: Long) = RowMapper { row, _ ->
@@ -173,6 +190,8 @@ internal class PrayerTopicInteractions(
                 hearted = row.getBoolean("hearted"),
                 mine = row.getLong("author_id") == account,
                 body = row.getString("body"),
+                parentId = row.getString("parent_id"),
+                parentAuthor = row.getString("parent_author"),
                 createdAt = row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
             )
         }

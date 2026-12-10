@@ -162,6 +162,7 @@ class AuthIntegrationTests {
 		val group = request("POST", "$path/groups", 201, createGroup, author).json()
 		val groupId = group.path("id").stringValue()
 		val invite = group.path("inviteCode").stringValue()
+		assertTrue(invite.matches(Regex("[0-9A-V]{4}-[0-9A-V]{4}")))
 		val retriedGroup = request("POST", "$path/groups", 201, createGroup, author).json()
 		assertEquals(groupId, retriedGroup.path("id").stringValue())
 		request("POST", "$path/following", 204, mapOf("nickname" to "피드작성자"), follower)
@@ -258,6 +259,13 @@ class AuthIntegrationTests {
 		val first = request("POST", "$target/comments", 201, comment, reader).json()
 		assertEquals(first, request("POST", "$target/comments", 201, comment, reader).json())
 		val commentId = first.path("id").stringValue()
+		val reply = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "고마워요", "parentId" to commentId)
+		request("POST", "$target/comments", 404, reply, outsider)
+		val addedReply = request("POST", "$target/comments", 201, reply, author).json()
+		assertEquals(commentId, addedReply.path("parentId").stringValue())
+		assertEquals("기도제목친구", addedReply.path("parentAuthor").stringValue())
+		assertEquals(addedReply, request("POST", "$target/comments", 201, reply, author).json())
+		request("DELETE", "$target/comments/${addedReply.path("id").stringValue()}", 204, token = author)
 		val heart = "$target/comments/$commentId/heart"
 		request("PUT", heart, 404, token = outsider)
 		repeat(2) {

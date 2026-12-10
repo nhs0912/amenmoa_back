@@ -104,6 +104,10 @@ internal class PrayerFeedController(
     fun removeBookmark(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         interactions.bookmark(account(jwt), id, enabled = false)
 
+    @GetMapping("/members/search")
+    fun searchMembers(@AuthenticationPrincipal jwt: Jwt, @RequestParam query: String) =
+        feed.searchMembers(account(jwt), query)
+
     @GetMapping("/members/me")
     fun myMember(@AuthenticationPrincipal jwt: Jwt) =
         account(jwt).let { feed.member(it, it) }
@@ -247,7 +251,7 @@ internal data class FollowRequest(val nickname: String)
 internal data class JoinRequest(val inviteCode: String)
 internal data class NewGroup(val requestId: UUID, val name: String)
 internal data class NewReaction(val type: String)
-internal data class NewComment(val requestId: UUID, val body: String)
+internal data class NewComment(val requestId: UUID, val body: String, val parentId: Long? = null)
 internal data class NewTopic(
     val requestId: UUID,
     val title: String,
