@@ -33,7 +33,10 @@ internal data class PrayerRoom(
     val endsAt: String?,
     val activeCount: Int,
     val open: Boolean,
+    val mine: Boolean,
 )
+
+internal data class RoomAudience(val guests: Map<String, String>, val groupIds: List<String>)
 
 @Service
 internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed: PrayerFeed) {
@@ -120,24 +123,14 @@ internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed:
     }
 
     fun rooms(viewer: Long): List<PrayerRoom> = jdbc.query(
-        "$roomSelect WHERE $roomAccess AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) " +
+        "$roomSelect WHERE $roomAccess AND (r.owner_id = ? OR r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) " +
             "ORDER BY active_count DESC, r.id DESC LIMIT 100",
-        roomMapper, viewer, viewer, viewer,
+        roomMapper, viewer, viewer, viewer, viewer, viewer,
     )
 
     @Transactional
     fun createRoom(viewer: Long, request: NewPrayerRoom): PrayerRoom {
-        val title = request.title.trim()
-        if (title.length !in 1..80) invalid("기도방 이름을 1~80자로 입력해 주세요.")
-        if (request.goalMinutes != null && request.goalMinutes !in 1..1440) invalid("목표 시간은 1~1440분으로 입력해 주세요.")
-        val groups = request.groupIds.toSortedSet()
-        val guests = request.guestIds.toSortedSet() - viewer
-        if (groups.size > 20 || guests.size > 50) invalid("모임은 최대 20개, 친구는 최대 50명까지 추가할 수 있어요.")
-        for (group in groups) if (!member(viewer, group, lock = true)) unavailableGroup()
-        val now = Instant.now()
-        if (request.endsAt != null && !request.endsAt.isAfter(maxOf(now, request.startsAt ?: now))) {
-            invalid("종료 시간은 지금과 시작 시간보다 뒤로 설정해 주세요.")
-        }
+        val (title, groups, guests) = validateRoom(viewer, request)
         val key = request.requestId.toString()
         val created = try {
             jdbc.update(
@@ -156,17 +149,94 @@ internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed:
             "SELECT id FROM prayer_rooms WHERE owner_id = ? AND request_id = ? FOR UPDATE",
             Long::class.java, viewer, key,
         )!!
-        if (!created) return jdbc.query("$roomSelect WHERE r.id = ?", roomMapper, id).single()
+        if (created) writeAudience(id, groups, guests)
+        return roomById(viewer, id)
+    }
+
+    @Transactional(readOnly = true)
+    fun roomAudience(viewer: Long, room: Long): RoomAudience {
+        val owned = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM prayer_rooms WHERE id = ? AND owner_id = ?",
+            Int::class.java, room, viewer,
+        ) == 1
+        if (!owned) unavailableRoom()
+        val guests = jdbc.query(
+            "SELECT a.id, a.nickname FROM prayer_room_guests p JOIN accounts a ON a.id = p.account_id WHERE p.room_id = ?",
+            { row, _ -> row.getString("id") to row.getString("nickname") }, room,
+        ).toMap()
+        val groups = jdbc.query(
+            "SELECT group_id FROM prayer_room_groups WHERE room_id = ?",
+            { row, _ -> row.getString("group_id") }, room,
+        )
+        return RoomAudience(guests, groups)
+    }
+
+    @Transactional
+    fun editRoom(viewer: Long, room: Long, request: NewPrayerRoom): PrayerRoom {
+        val owned = jdbc.query(
+            "SELECT id FROM prayer_rooms WHERE id = ? AND owner_id = ? FOR UPDATE",
+            { row, _ -> row.getLong(1) }, room, viewer,
+        ).isNotEmpty()
+        if (!owned) unavailableRoom()
+        val (title, groups, guests) = validateRoom(viewer, request, editing = true)
+        val restricted = guests.isNotEmpty() || groups.isNotEmpty()
+        jdbc.update(
+            """
+            UPDATE prayer_rooms SET title = ?, goal_minutes = ?, restricted = ?, starts_at = ?, ends_at = ? WHERE id = ?
+            """.trimIndent(), title, request.goalMinutes, restricted,
+            request.startsAt?.let { LocalDateTime.ofInstant(it, ZoneOffset.UTC) },
+            request.endsAt?.let { LocalDateTime.ofInstant(it, ZoneOffset.UTC) }, room,
+        )
+        jdbc.update("DELETE FROM prayer_room_groups WHERE room_id = ?", room)
+        jdbc.update("DELETE FROM prayer_room_guests WHERE room_id = ?", room)
+        writeAudience(room, groups, guests)
+        jdbc.update(
+            """
+            DELETE p FROM prayer_room_presence p
+            JOIN prayer_rooms r ON r.id = p.room_id
+            WHERE p.room_id = ? AND (
+                NOT $roomOpen OR (r.restricted AND p.account_id <> r.owner_id
+                    AND NOT EXISTS (SELECT 1 FROM prayer_room_guests g WHERE g.room_id = r.id AND g.account_id = p.account_id)
+                    AND NOT EXISTS (SELECT 1 FROM prayer_room_groups g JOIN prayer_group_members m ON m.group_id = g.group_id
+                                    WHERE g.room_id = r.id AND m.account_id = p.account_id))
+            )
+            """.trimIndent(), room,
+        )
+        return roomById(viewer, room)
+    }
+
+    fun deleteRoom(viewer: Long, room: Long) {
+        if (jdbc.update("DELETE FROM prayer_rooms WHERE id = ? AND owner_id = ?", room, viewer) == 0) unavailableRoom()
+    }
+
+    private fun roomById(viewer: Long, id: Long): PrayerRoom =
+        jdbc.query("$roomSelect WHERE r.id = ?", roomMapper, viewer, id).single()
+
+    private fun validateRoom(viewer: Long, request: NewPrayerRoom, editing: Boolean = false): Triple<String, Set<Long>, Set<Long>> {
+        val title = request.title.trim()
+        if (title.length !in 1..80) invalid("기도방 이름을 1~80자로 입력해 주세요.")
+        if (request.goalMinutes != null && request.goalMinutes !in 1..1440) invalid("목표 시간은 1~1440분으로 입력해 주세요.")
+        val groups = request.groupIds.toSortedSet()
+        val guests = request.guestIds.toSortedSet() - viewer
+        if (groups.size > 20 || guests.size > 50) invalid("모임은 최대 20개, 친구는 최대 50명까지 추가할 수 있어요.")
+        for (group in groups) if (!member(viewer, group, lock = true)) unavailableGroup()
+        val end = request.endsAt
+        val start = request.startsAt
+        if (end != null && ((!editing && !end.isAfter(Instant.now())) || (start != null && !end.isAfter(start)))) {
+            invalid("종료 시간은 지금과 시작 시간보다 뒤로 설정해 주세요.")
+        }
+        return Triple(title, groups, guests)
+    }
+
+    private fun writeAudience(room: Long, groups: Set<Long>, guests: Set<Long>) {
         for (group in groups) jdbc.update(
-            "INSERT INTO prayer_room_groups (room_id, group_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE group_id = prayer_room_groups.group_id",
-            id, group,
+            "INSERT INTO prayer_room_groups (room_id, group_id) VALUES (?, ?)",
+            room, group,
         )
         for (guest in guests) jdbc.update(
-            "INSERT INTO prayer_room_guests (room_id, account_id) SELECT ?, id FROM accounts WHERE id = ? " +
-                "ON DUPLICATE KEY UPDATE account_id = prayer_room_guests.account_id",
-            id, guest,
+            "INSERT INTO prayer_room_guests (room_id, account_id) SELECT ?, id FROM accounts WHERE id = ?",
+            room, guest,
         )
-        return jdbc.query("$roomSelect WHERE r.id = ?", roomMapper, id).single()
     }
 
     @Transactional
@@ -199,6 +269,7 @@ internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed:
         return jdbc.query(if (lock) "$sql FOR SHARE" else sql, { row, _ -> row.getInt(1) }, viewer, group).isNotEmpty()
     }
 
+    private fun unavailableRoom(): Nothing = throw FeedFailure(HttpStatus.NOT_FOUND, "기도방을 찾을 수 없어요.")
     private fun unavailableGroup(): Nothing = throw FeedFailure(HttpStatus.NOT_FOUND, "모임을 찾을 수 없어요.")
     private fun invalid(message: String): Nothing = throw FeedFailure(HttpStatus.BAD_REQUEST, message)
 
@@ -214,7 +285,7 @@ internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed:
                 AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)))
         """
         const val roomSelect = """
-            SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, $roomOpen AS room_open,
+            SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, $roomOpen AS room_open, r.owner_id = ? AS mine,
                 (SELECT COUNT(DISTINCT p.account_id) FROM prayer_room_presence p
                  WHERE p.room_id = r.id AND p.expires_at > UTC_TIMESTAMP(6)) AS active_count
             FROM prayer_rooms r
@@ -225,7 +296,7 @@ internal class PrayerCommunity(private val jdbc: JdbcTemplate, private val feed:
                 row.getObject("goal_minutes", Int::class.javaObjectType),
                 row.getObject("starts_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
                 row.getObject("ends_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
-                row.getInt("active_count"), row.getBoolean("room_open"),
+                row.getInt("active_count"), row.getBoolean("room_open"), row.getBoolean("mine"),
             )
         }
     }

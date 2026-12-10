@@ -274,6 +274,19 @@ class AuthIntegrationTests {
 		assertEquals(id, request("GET", "$path/groups/discover", 200, token = outsider).json()[0].path("id").stringValue())
 		request("POST", "$path/groups/$id/membership", 204, token = outsider)
 		assertEquals(roomId, request("GET", rooms, 200, token = outsider).json()[0].path("id").stringValue())
+		val roomPath = "$rooms/$roomId"
+		val edit = mapOf("requestId" to UUID.randomUUID().toString(), "title" to "수정한 기도방", "goalMinutes" to 45)
+		request("GET", "$roomPath/audience", 404, token = invited)
+		assertEquals(id, request("GET", "$roomPath/audience", 200, token = owner).json().path("groupIds")[0].stringValue())
+		request("PUT", roomPath, 404, edit, invited)
+		request("DELETE", roomPath, 404, token = invited)
+		val edited = request("PUT", roomPath, 200, edit, owner).json()
+		assertEquals("수정한 기도방", edited.path("title").stringValue())
+		assertEquals(45, edited.path("goalMinutes").intValue())
+		assertTrue(edited.path("mine").asBoolean())
+		request("DELETE", roomPath, 204, token = owner)
+		request("PUT", presence, 404, token = invited)
+		assertEquals(0, request("GET", rooms, 200, token = owner).json().size())
 	}
 
 	@Test

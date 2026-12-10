@@ -286,6 +286,19 @@ internal class PrayerFeedController(
     fun createRoom(@AuthenticationPrincipal jwt: Jwt, @RequestBody room: NewPrayerRoom) =
         community.createRoom(account(jwt), room)
 
+    @GetMapping("/rooms/{id}/audience")
+    fun roomAudience(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        community.roomAudience(account(jwt), id)
+
+    @PutMapping("/rooms/{id}")
+    fun editRoom(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody room: NewPrayerRoom) =
+        community.editRoom(account(jwt), id, room)
+
+    @DeleteMapping("/rooms/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun deleteRoom(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        community.deleteRoom(account(jwt), id)
+
     @PutMapping("/rooms/{id}/presence/{session}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun updatePresence(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID) =
