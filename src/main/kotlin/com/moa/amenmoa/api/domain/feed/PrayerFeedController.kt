@@ -337,7 +337,13 @@ internal data class NewTopic(
     val tags: List<String> = emptyList(),
 )
 
-internal data class TopicEdit(val title: String, val body: String = "", val tags: List<String> = emptyList())
+internal data class TopicEdit(
+    val title: String,
+    val body: String = "",
+    val tags: List<String> = emptyList(),
+    val visibility: TopicVisibility? = null,
+    val groupId: Long? = null,
+)
 internal data class TopicSettings(
     val visibility: TopicVisibility? = null,
     val groupId: Long? = null,

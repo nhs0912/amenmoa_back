@@ -60,7 +60,16 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         val title = requiredText(post.title, 120, "기도제목은 1~120자로 입력해 주세요.")
         val body = normalizedBody(post.body)
         val tags = normalizedTags(post.tags)
-        jdbc.update("UPDATE prayer_feed_topics SET title = ?, body = ? WHERE id = ?", title, body, id)
+        validateAudience(account, post.visibility, post.groupId)
+        jdbc.update(
+            """
+            UPDATE prayer_feed_topics
+            SET title = ?, body = ?, visibility = COALESCE(?, visibility),
+                group_id = CASE WHEN ? IS NULL THEN group_id ELSE ? END
+            WHERE id = ?
+            """.trimIndent(),
+            title, body, post.visibility?.name, post.visibility?.name, post.groupId, id,
+        )
         jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
         insertTags(id, tags)
         return topics.byId(account, id)

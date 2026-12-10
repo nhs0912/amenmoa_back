@@ -213,6 +213,19 @@ class AuthIntegrationTests {
 		assertEquals(2, request("GET", groupFeed, 200, token = author).json().path("items").size())
 		val reverted = request("PUT", settings, 200, mapOf("visibility" to "PRIVATE"), author).json()
 		assertTrue(reverted.path("groupId").isNull)
+		val edit = mapOf("title" to "수정한 나의 기도", "tags" to listOf("함께"))
+		request("PUT", target, 404, edit + groupScope, outsider)
+		request("PUT", target, 400, edit + ("visibility" to "GROUP"), author)
+		assertEquals("나의 기도", request("GET", target, 200, token = author).json().path("title").stringValue())
+		val edited = request("PUT", target, 200, edit + groupScope, author).json()
+		assertEquals("수정한 나의 기도", edited.path("title").stringValue())
+		assertEquals("함께", edited.path("tags")[0].stringValue())
+		assertEquals(groupId, edited.path("groupId").stringValue())
+		val textOnly = request("PUT", target, 200, edit, author).json()
+		assertEquals(groupId, textOnly.path("groupId").stringValue())
+		val publicAgain = request("PUT", target, 200, edit + ("visibility" to "PUBLIC"), author).json()
+		assertTrue(publicAgain.path("groupId").isNull)
+		request("GET", target, 200, token = outsider)
 	}
 
 	@Test
