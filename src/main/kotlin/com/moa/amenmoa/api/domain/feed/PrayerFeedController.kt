@@ -33,6 +33,7 @@ internal class PrayerFeedController(
     private val community: PrayerCommunity,
     private val interactions: PrayerTopicInteractions,
     private val avatars: PrayerAvatars,
+    private val webPush: InvitationWebPush,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
@@ -44,6 +45,22 @@ internal class PrayerFeedController(
         AuthMode.SPRING -> jwt.subject?.toLongOrNull()
             ?: throw FeedFailure(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요.")
     }
+
+    @GetMapping("/notifications/push-key")
+    fun pushKey(@AuthenticationPrincipal jwt: Jwt): PushKeyResponse {
+        account(jwt)
+        return PushKeyResponse(webPush.publicKey())
+    }
+
+    @PutMapping("/notifications/subscription")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun subscribePush(@AuthenticationPrincipal jwt: Jwt, @RequestBody registration: PushRegistration) =
+        webPush.subscribe(account(jwt), registration.endpoint)
+
+    @DeleteMapping("/notifications/subscription")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun unsubscribePush(@AuthenticationPrincipal jwt: Jwt, @RequestBody registration: PushRegistration) =
+        webPush.unsubscribe(account(jwt), registration.endpoint)
 
     @GetMapping
     fun timeline(
