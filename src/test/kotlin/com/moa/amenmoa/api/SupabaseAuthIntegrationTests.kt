@@ -115,7 +115,8 @@ class SupabaseAuthIntegrationTests {
         fun matches(query: String): List<String> {
             val result = request("GET", "/prayer-feed/members/search?query=$query", viewer)
             assertEquals(200, result.statusCode())
-            return json.readTree(result.body()).map { it.path("userName").stringValue() }
+            val items = json.readTree(result.body())
+            return (0 until items.size()).map { items.path(it).path("userName").stringValue() }
         }
         assertTrue(matches("QuietPrayer").isEmpty())
         assertTrue(matches("@Quiet").isEmpty())
