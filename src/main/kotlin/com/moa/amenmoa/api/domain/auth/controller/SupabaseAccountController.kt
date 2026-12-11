@@ -6,17 +6,21 @@ import com.moa.amenmoa.api.domain.auth.dto.response.AccountResponse
 import com.moa.amenmoa.api.domain.auth.dto.response.AvailabilityResponse
 import com.moa.amenmoa.api.domain.auth.service.SupabaseAccountService
 import com.moa.amenmoa.api.domain.auth.service.SupabaseEmailAvailability
+import com.moa.amenmoa.api.global.security.ACCOUNT_WITHDRAWAL_PATH
+import com.moa.amenmoa.api.global.security.CONTACT_EMAIL_PATH
 import com.moa.amenmoa.api.global.security.CURRENT_ACCOUNT_PATH
 import com.moa.amenmoa.api.global.security.CURRENT_NICKNAME_PATH
 import com.moa.amenmoa.api.global.security.EMAIL_AVAILABILITY_PATH
 import com.moa.amenmoa.api.global.security.NICKNAME_AVAILABILITY_PATH
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
@@ -40,6 +44,18 @@ class SupabaseAccountController(
         @AuthenticationPrincipal jwt: Jwt,
         @RequestBody request: NicknameRequest,
     ): AccountResponse = accounts.saveNickname(jwt, request.nickname)
+
+    @PutMapping(CONTACT_EMAIL_PATH)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun updateContactEmail(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: EmailRequest) {
+        accounts.saveContactEmail(jwt, request.email)
+    }
+
+    @PostMapping(ACCOUNT_WITHDRAWAL_PATH)
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun requestWithdrawal(@AuthenticationPrincipal jwt: Jwt) {
+        accounts.requestWithdrawal(jwt)
+    }
 
     @GetMapping(CURRENT_ACCOUNT_PATH)
     fun me(@AuthenticationPrincipal jwt: Jwt): AccountResponse = accounts.resolve(jwt)

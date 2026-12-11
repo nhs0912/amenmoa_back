@@ -10,18 +10,26 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.stereotype.Service
 import tools.jackson.databind.json.JsonMapper
+import java.util.Locale
 import java.util.UUID
 
 @Service
 @ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "supabase", matchIfMissing = true)
-class SupabaseAccountService(
+class SupabaseAccountService internal constructor(
     private val accounts: AccountRepository,
     private val jdbc: JdbcTemplate,
     private val json: JsonMapper,
+    private val auth: SupabaseAuthServer,
+    private val admin: SupabaseAccountAdmin,
+    private val emailAvailability: SupabaseEmailAvailability,
+    private val credentials: AccountCredentials,
 ) {
-    fun isNicknameAvailable(jwt: Jwt, nickname: String): Boolean =
-        accounts.findByNicknameKey(normalizeNickname(nickname).key)
+    fun isNicknameAvailable(jwt: Jwt, nickname: String): Boolean {
+        val normalized = normalizeNickname(nickname)
+        if (accounts.findBySupabaseUserId(subject(jwt))?.withdrawalRequestedAt != null) withdrawalPending()
+        return accounts.findByNicknameKey(normalized.key)
             ?.let { it.supabaseUserId == subject(jwt) } ?: true
+    }
 
     fun saveNickname(jwt: Jwt, nickname: String): AccountResponse {
         val normalized = normalizeNickname(nickname)
@@ -39,6 +47,22 @@ class SupabaseAccountService(
 
     fun resolve(jwt: Jwt): AccountResponse {
         val subject = subject(jwt)
+        val existing = accounts.findBySupabaseUserId(subject)
+        if (existing?.withdrawalRequestedAt != null) withdrawalPending()
+        if (existing == null) {
+            // After the purge, a signed token issued before deletion must not recreate an account.
+            if (auth.user(jwt.tokenValue).path("id").stringValue() != subject) {
+                throw AccountException(AccountFailure.INVALID_CREDENTIALS)
+            }
+            jdbc.update(
+                """
+                INSERT INTO accounts (supabase_user_id, nickname, created_at)
+                VALUES (?, ?, UTC_TIMESTAMP(6)) AS new_account
+                ON DUPLICATE KEY UPDATE supabase_user_id = new_account.supabase_user_id
+                """.trimIndent(),
+                subject, defaultNickname,
+            )
+        }
         val metadata = jwt.claims["user_metadata"] as? Map<*, *>
         val nickname = (metadata?.get("nickname") as? String)?.trim()
             ?.takeIf { it.isNotEmpty() && it.length <= 255 }
@@ -49,32 +73,22 @@ class SupabaseAccountService(
         val issuedAt = jwt.issuedAt?.epochSecond ?: 0
 
         // A refreshed token can update the profile. An older token cannot revert it.
-        // The unique Supabase ID is the sole key used to resolve the MySQL account.
         jdbc.update(
             """
-            INSERT INTO accounts (supabase_user_id, nickname, supabase_email, supabase_providers,
-                                  supabase_profile_issued_at, created_at)
-            VALUES (?, COALESCE(?, ?), ?, ?, ?, UTC_TIMESTAMP(6)) AS profile
-            ON DUPLICATE KEY UPDATE
-                nickname = IF(accounts.nickname_key IS NULL AND
-                              profile.supabase_profile_issued_at >= COALESCE(accounts.supabase_profile_issued_at, 0),
-                              COALESCE(?, accounts.nickname), accounts.nickname),
-                supabase_email = IF(profile.supabase_profile_issued_at >= COALESCE(accounts.supabase_profile_issued_at, 0),
-                                    profile.supabase_email, accounts.supabase_email),
-                supabase_providers = IF(profile.supabase_profile_issued_at >= COALESCE(accounts.supabase_profile_issued_at, 0),
-                                        profile.supabase_providers, accounts.supabase_providers),
-                supabase_profile_issued_at = GREATEST(profile.supabase_profile_issued_at,
-                                                      COALESCE(accounts.supabase_profile_issued_at, 0))
+            UPDATE accounts
+            SET nickname = IF(nickname_key IS NULL, COALESCE(?, nickname), nickname),
+                supabase_email = ?, supabase_providers = ?, supabase_profile_issued_at = ?
+            WHERE supabase_user_id = ? AND withdrawal_requested_at IS NULL
+              AND COALESCE(supabase_profile_issued_at, 0) <= ?
             """.trimIndent(),
-            subject,
-            nickname,
-            defaultNickname,
-            email,
-            json.writeValueAsString(providers.distinct()),
-            issuedAt,
-            nickname,
+            nickname, email, json.writeValueAsString(providers.distinct()), issuedAt, subject, issuedAt,
         )
-        val account = checkNotNull(accounts.findBySupabaseUserId(subject))
+        val account = accounts.findBySupabaseUserId(subject) ?: withdrawalPending()
+        if (jdbc.queryForObject(
+                "SELECT COUNT(*) FROM accounts WHERE id = ? AND withdrawal_requested_at IS NULL",
+                Int::class.javaObjectType, account.id,
+            ) != 1
+        ) withdrawalPending()
         val adopted = if (account.nicknameKey == null) adoptLegacyNickname(account.id, account.nickname) else null
         return AccountResponse(
             id = account.id,
@@ -83,8 +97,48 @@ class SupabaseAccountService(
             supabaseUserId = subject,
             nicknameRegistered = account.nicknameKey != null || adopted != null,
             name = account.name,
+            contactEmail = account.contactEmail,
         )
     }
+
+    fun saveContactEmail(jwt: Jwt, input: String) {
+        val account = resolve(jwt)
+        val email = credentials.normalizeEmail(input)
+        // The legacy email mirror can contain an address from a separate Spring account.
+        val legacyOwner = accounts.findByEmail(email)
+        if ((legacyOwner != null && legacyOwner.id != account.id) ||
+            (account.email?.trim()?.lowercase(Locale.ROOT) != email && !emailAvailability.isAvailable(email))
+        ) {
+            throw AccountException(AccountFailure.EMAIL_TAKEN)
+        }
+        try {
+            val updated = jdbc.update(
+                "UPDATE accounts SET contact_email = ? WHERE id = ? AND withdrawal_requested_at IS NULL",
+                email, account.id,
+            )
+            if (updated == 0) withdrawalPending()
+        } catch (_: DuplicateKeyException) {
+            throw AccountException(AccountFailure.EMAIL_TAKEN)
+        }
+    }
+
+    fun requestWithdrawal(jwt: Jwt) {
+        admin.requireConfigured()
+        val subject = subject(jwt)
+        if (accounts.findBySupabaseUserId(subject)?.withdrawalRequestedAt != null) return
+        val account = try {
+            resolve(jwt)
+        } catch (error: AccountException) {
+            if (error.failure == AccountFailure.ACCOUNT_WITHDRAWAL_PENDING) return
+            throw error
+        }
+        jdbc.update(
+            "UPDATE accounts SET withdrawal_requested_at = UTC_TIMESTAMP(6) WHERE id = ? AND withdrawal_requested_at IS NULL",
+            account.id,
+        )
+    }
+
+    private fun withdrawalPending(): Nothing = throw AccountException(AccountFailure.ACCOUNT_WITHDRAWAL_PENDING)
 
     // Legacy profile names predate reservations. A collision requires choosing a new nickname.
     private fun adoptLegacyNickname(id: Long, nickname: String): String? {

@@ -7,4 +7,5 @@ data class AccountResponse(
     val supabaseUserId: String? = null,
     val nicknameRegistered: Boolean = true,
     val name: String? = null,
+    val contactEmail: String? = null,
 )

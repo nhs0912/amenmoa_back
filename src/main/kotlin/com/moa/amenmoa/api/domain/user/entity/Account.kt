@@ -33,6 +33,12 @@ class Account(
     @Column(length = 80)
     val name: String? = null,
 
+    @Column(name = "contact_email", length = 254)
+    val contactEmail: String? = null,
+
+    @Column(name = "withdrawal_requested_at")
+    val withdrawalRequestedAt: Instant? = null,
+
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant = Instant.now(),
 ) {

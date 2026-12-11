@@ -2,7 +2,10 @@ package com.moa.amenmoa.api
 
 import com.moa.amenmoa.api.domain.auth.exception.AccountException
 import com.moa.amenmoa.api.domain.auth.exception.AccountFailure
+import com.moa.amenmoa.api.domain.auth.service.AccountWithdrawalBatch
+import com.moa.amenmoa.api.domain.auth.service.SupabaseAccountAdmin
 import com.moa.amenmoa.api.domain.auth.service.SupabaseAuthServer
+import com.moa.amenmoa.api.domain.auth.service.SupabaseEmailAvailability
 import com.moa.amenmoa.api.domain.auth.service.SupabaseVerifiedEmail
 import com.moa.amenmoa.api.global.security.createSupabaseJwtDecoder
 import com.nimbusds.jose.JOSEObjectType
@@ -13,7 +16,9 @@ import com.nimbusds.jose.jwk.Curve
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.JWTParser
 import com.nimbusds.jwt.SignedJWT
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -80,7 +85,69 @@ class SupabaseAuthIntegrationTests {
     @MockitoBean
     private lateinit var auth: SupabaseAuthServer
 
+    @MockitoBean
+    private lateinit var admin: SupabaseAccountAdmin
+
+    @MockitoBean
+    private lateinit var emailAvailability: SupabaseEmailAvailability
+
+    @Autowired
+    private lateinit var withdrawalBatch: AccountWithdrawalBatch
+
     private val client = HttpClient.newHttpClient()
+
+    @BeforeEach
+    fun mockSupabaseUserLookup() {
+        Mockito.doAnswer { invocation ->
+            val subject = JWTParser.parse(invocation.getArgument<String>(0)).jwtClaimsSet.subject
+            json.createObjectNode().put("id", subject)
+        }.`when`(auth).user(Mockito.anyString())
+    }
+
+    @Test
+    fun `contact email rejects a registered address and leaves the saved address intact`() {
+        val subject = UUID.randomUUID()
+        val token = accessToken(subject, "", providers = listOf("kakao"))
+        val path = "/me/contact-email"
+        fun body(email: String) = json.writeValueAsString(mapOf("email" to email))
+
+        Mockito.`when`(emailAvailability.isAvailable("contact@example.test")).thenReturn(true)
+        assertEquals(204, request("PUT", path, token, body("Contact@Example.test")).statusCode())
+
+        Mockito.`when`(emailAvailability.isAvailable("existing@example.test")).thenReturn(false)
+        val duplicate = request("PUT", path, token, body("existing@example.test"))
+        assertEquals(409, duplicate.statusCode())
+        assertEquals("EMAIL_TAKEN", json.readTree(duplicate.body()).path("code").stringValue())
+        assertEquals(
+            "contact@example.test",
+            json.readTree(request("GET", "/me", token).body()).path("contactEmail").stringValue(),
+        )
+    }
+
+    @Test
+    fun `withdrawal blocks access and purges only after seven days`() {
+        val subject = UUID.randomUUID()
+        val token = accessToken(subject, "withdrawal@example.test")
+        val account = request("GET", "/me", token)
+        val id = json.readTree(account.body()).path("id").longValue()
+        jdbc.update("INSERT INTO auth_login_history (account_id, outcome) VALUES (?, 'SUCCESS')", id)
+        val historyId = jdbc.queryForObject("SELECT id FROM auth_login_history WHERE account_id = ?", Long::class.javaObjectType, id)
+
+        assertEquals(204, request("POST", "/me/withdrawal", token).statusCode())
+        assertEquals(204, request("POST", "/me/withdrawal", token).statusCode())
+        assertEquals(410, request("GET", "/me", token).statusCode())
+        withdrawalBatch.purgeDueAccounts()
+        Mockito.verify(admin, Mockito.never()).deleteUser(subject.toString())
+
+        jdbc.update("UPDATE accounts SET withdrawal_requested_at = UTC_TIMESTAMP(6) - INTERVAL 7 DAY WHERE id = ?", id)
+        withdrawalBatch.purgeDueAccounts()
+        Mockito.verify(admin).deleteUser(subject.toString())
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE id = ?", Int::class.javaObjectType, id))
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM auth_login_history WHERE id = ?", Int::class.javaObjectType, historyId))
+
+        Mockito.`when`(auth.user(token)).thenReturn(json.createObjectNode())
+        assertEquals(401, request("GET", "/me", token).statusCode())
+    }
 
     @Test
     fun `Supabase 사용자 ID로 회원을 만들고 같은 이메일의 기존 계정은 그대로 둔다`() {
@@ -347,6 +414,7 @@ class SupabaseAuthIntegrationTests {
             issuedSecondsAgo: Long = 0,
             authenticationSecondsAgo: Long = 0,
             nickname: String? = "기도하는모아",
+            providers: List<String> = listOf("email", "google"),
         ): String = SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.ES256).keyID(key.keyID).type(JOSEObjectType.JWT).build(),
             JWTClaimsSet.Builder()
@@ -360,7 +428,7 @@ class SupabaseAuthIntegrationTests {
                 .claim("is_anonymous", false)
                 .claim("email", email)
                 .claim("amr", listOf(mapOf("method" to "oauth", "timestamp" to Instant.now().epochSecond - authenticationSecondsAgo)))
-                .claim("app_metadata", mapOf("providers" to listOf("email", "google")))
+                .claim("app_metadata", mapOf("providers" to providers))
                 .claim("user_metadata", nickname?.let { mapOf("nickname" to it) } ?: emptyMap<String, String>())
                 .build(),
         ).apply { sign(ECDSASigner(key)) }.serialize()

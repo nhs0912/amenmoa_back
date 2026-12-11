@@ -5,6 +5,8 @@ import com.moa.amenmoa.api.domain.auth.controller.AccountProfileController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
 import com.moa.amenmoa.api.domain.auth.controller.SupabasePasswordLoginController
+import com.moa.amenmoa.api.domain.feed.PrayerFeedController
+import com.moa.amenmoa.api.domain.records.PrayerRecordsController
 import com.moa.amenmoa.api.global.response.ErrorResponse
 import org.springframework.dao.QueryTimeoutException
 import org.springframework.data.redis.RedisConnectionFailureException
@@ -17,6 +19,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 @RestControllerAdvice(
     assignableTypes = [
         AuthController::class,
+        PrayerFeedController::class,
+        PrayerRecordsController::class,
         AccountProfileController::class,
         SupabaseAccountController::class,
         SupabaseSpringPasswordController::class,
@@ -30,6 +34,7 @@ class AuthExceptionHandler {
             AccountFailure.INVALID_EMAIL, AccountFailure.INVALID_NICKNAME, AccountFailure.INVALID_PASSWORD ->
                 HttpStatus.BAD_REQUEST
             AccountFailure.EMAIL_TAKEN, AccountFailure.NICKNAME_TAKEN -> HttpStatus.CONFLICT
+            AccountFailure.ACCOUNT_WITHDRAWAL_PENDING -> HttpStatus.GONE
             AccountFailure.INVALID_CREDENTIALS -> HttpStatus.UNAUTHORIZED
             AccountFailure.EMAIL_NOT_CONFIRMED,
             AccountFailure.USE_EMAIL_PASSWORD_SIGN_IN,
@@ -37,6 +42,7 @@ class AuthExceptionHandler {
             AccountFailure.SUPABASE_REAUTHENTICATION_REQUIRED,
             AccountFailure.SUPABASE_VERIFIED_EMAIL_REQUIRED -> HttpStatus.FORBIDDEN
             AccountFailure.LOGIN_RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS
+            AccountFailure.ACCOUNT_WITHDRAWAL_UNAVAILABLE,
             AccountFailure.SUPABASE_LOGIN_UNAVAILABLE,
             AccountFailure.SPRING_PASSWORD_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
         }

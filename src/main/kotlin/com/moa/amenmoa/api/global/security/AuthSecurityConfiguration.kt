@@ -36,6 +36,8 @@ internal const val EMAIL_AVAILABILITY_PATH = "$AUTH_PATH/email-availability"
 internal const val NICKNAME_AVAILABILITY_PATH = "/api/v1/users/nickname-availability"
 internal const val CURRENT_ACCOUNT_PATH = "/api/v1/me"
 internal const val CURRENT_NICKNAME_PATH = "$CURRENT_ACCOUNT_PATH/nickname"
+internal const val CONTACT_EMAIL_PATH = "$CURRENT_ACCOUNT_PATH/contact-email"
+internal const val ACCOUNT_WITHDRAWAL_PATH = "$CURRENT_ACCOUNT_PATH/withdrawal"
 internal const val SPRING_PASSWORD_PATH = "$CURRENT_ACCOUNT_PATH/spring-password"
 
 internal enum class AuthMode { SUPABASE, SPRING }
@@ -96,6 +98,8 @@ internal class AuthSecurityConfiguration {
             registerCorsConfiguration("$PRAYER_RECORDS_PATH/*", localAccountCors("DELETE"))
             registerCorsConfiguration(CURRENT_ACCOUNT_PATH, localAccountCors("GET"))
             registerCorsConfiguration(CURRENT_NICKNAME_PATH, localAccountCors("PUT"))
+            registerCorsConfiguration(CONTACT_EMAIL_PATH, localAccountCors("PUT"))
+            registerCorsConfiguration(ACCOUNT_WITHDRAWAL_PATH, localAccountCors("POST"))
             registerCorsConfiguration("$CURRENT_ACCOUNT_PATH/profile", localAccountCors("PUT"))
             registerCorsConfiguration(NICKNAME_AVAILABILITY_PATH, localAccountCors("POST"))
             registerCorsConfiguration(SPRING_PASSWORD_PATH, localAccountCors("PUT"))
