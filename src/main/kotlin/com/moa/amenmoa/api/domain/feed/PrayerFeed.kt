@@ -25,6 +25,8 @@ internal data class FeedMember(
     val followed: Boolean,
     val followers: Long,
     val following: Long,
+    val privateProfile: Boolean,
+    val topicCount: Long?,
 )
 internal enum class ConnectionList { FOLLOWERS, FOLLOWING }
 internal data class ConnectionPage(val items: List<FeedMember>, val nextBefore: String?)
@@ -202,13 +204,32 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
     ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "회원 프로필을 찾지 못했어요.")
 
     fun searchMembers(viewer: Long, query: String): List<FeedMember> {
-        val term = query.trim().removePrefix("@").take(50)
-        if (term.isBlank()) return emptyList()
+        val input = query.trim()
+        val term = input.removePrefix("@")
+        if (term.isBlank() || term.length > 255) return emptyList()
+        val exactKey = if (input.startsWith("@")) {
+            try {
+                normalizeNickname(term).key
+            } catch (_: AccountException) {
+                null
+            }
+        } else null
         return jdbc.query(
-            "$memberSelect WHERE a.id <> ? AND (LOCATE(?, a.nickname) > 0 OR LOCATE(?, a.name) > 0) " +
-                "ORDER BY a.nickname, a.id LIMIT 20",
-            memberMapper(viewer), viewer, viewer, term, term,
+            """
+            $memberSelect WHERE a.id <> ? AND (
+                (NOT a.private_profile AND (LOCATE(?, a.nickname) > 0 OR LOCATE(?, a.name) > 0))
+                OR (a.private_profile AND a.nickname_key = ?)
+            )
+            ORDER BY a.nickname, a.id LIMIT 20
+            """.trimIndent(),
+            memberMapper(viewer), viewer, viewer, term, term, exactKey,
         )
+    }
+
+    @Transactional
+    fun setProfilePrivacy(account: Long, privateProfile: Boolean): FeedMember {
+        jdbc.update("UPDATE accounts SET private_profile = ? WHERE id = ?", privateProfile, account)
+        return member(account, account)
     }
 
     @Transactional(readOnly = true)
@@ -232,15 +253,19 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
             row.getString("id"), row.getString("nickname"), row.getString("name"),
             row.getString("avatar_version"), row.getLong("id") == viewer, row.getBoolean("followed"),
             row.getLong("follower_count"), row.getLong("following_count"),
+            row.getBoolean("private_profile"), row.getObject("topic_count", Long::class.javaObjectType),
         )
     }
 
     private val memberSelect = """
-        SELECT a.id, a.nickname, a.name, a.avatar_version,
-            EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = ? AND followed_id = a.id) AS followed,
+        SELECT a.id, a.nickname, a.name, a.avatar_version, a.private_profile,
+            CASE WHEN a.id = viewer.id THEN
+                (SELECT COUNT(*) FROM prayer_feed_topics WHERE author_id = a.id)
+            END AS topic_count,
+            EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = viewer.id AND followed_id = a.id) AS followed,
             (SELECT COUNT(*) FROM prayer_follows WHERE followed_id = a.id) AS follower_count,
             (SELECT COUNT(*) FROM prayer_follows WHERE follower_id = a.id) AS following_count
-        FROM accounts a
+        FROM accounts a CROSS JOIN (SELECT ? AS id) viewer
     """.trimIndent()
 
     fun groups(account: Long): List<FeedGroup> = jdbc.query(

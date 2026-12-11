@@ -105,6 +105,26 @@ class SupabaseAuthIntegrationTests {
     }
 
     @Test
+    fun `private accounts only appear for exact username searches`() {
+        val viewer = accessToken(UUID.randomUUID(), "privacy-viewer@example.test")
+        val owner = accessToken(UUID.randomUUID(), "privacy-owner@example.test")
+        assertEquals(200, request("PUT", "/me/nickname", owner, """{"nickname":"QuietPrayer"}""").statusCode())
+        val privacy = "/prayer-feed/members/me/privacy"
+        assertEquals(200, request("PUT", privacy, owner, """{"privateProfile":true}""").statusCode())
+
+        fun matches(query: String): List<String> {
+            val result = request("GET", "/prayer-feed/members/search?query=$query", viewer)
+            assertEquals(200, result.statusCode())
+            return json.readTree(result.body()).map { it.path("userName").stringValue() }
+        }
+        assertTrue(matches("QuietPrayer").isEmpty())
+        assertTrue(matches("@Quiet").isEmpty())
+        assertEquals(listOf("QuietPrayer"), matches("@quietprayer"))
+        assertEquals(200, request("PUT", privacy, owner, """{"privateProfile":false}""").statusCode())
+        assertEquals(listOf("QuietPrayer"), matches("Quiet"))
+    }
+
+    @Test
     fun `contact email rejects a registered address and leaves the saved address intact`() {
         val subject = UUID.randomUUID()
         val token = accessToken(subject, "", providers = listOf("kakao"))

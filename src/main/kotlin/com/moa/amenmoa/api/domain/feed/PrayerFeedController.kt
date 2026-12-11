@@ -122,6 +122,10 @@ internal class PrayerFeedController(
     fun myMember(@AuthenticationPrincipal jwt: Jwt) =
         account(jwt).let { feed.member(it, it) }
 
+    @PutMapping("/members/me/privacy")
+    fun updateProfilePrivacy(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ProfilePrivacyUpdate) =
+        feed.setProfilePrivacy(account(jwt), request.privateProfile)
+
     @GetMapping("/members/{id}")
     fun member(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         feed.member(account(jwt), id)
@@ -360,3 +364,5 @@ internal data class TopicSettings(
     val hideShareCount: Boolean? = null,
     val commentsEnabled: Boolean? = null,
 )
+
+internal data class ProfilePrivacyUpdate(val privateProfile: Boolean)
