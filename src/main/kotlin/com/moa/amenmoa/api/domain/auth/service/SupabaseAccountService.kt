@@ -51,7 +51,7 @@ class SupabaseAccountService internal constructor(
         if (existing?.withdrawalRequestedAt != null) withdrawalPending()
         if (existing == null) {
             // After the purge, a signed token issued before deletion must not recreate an account.
-            if (auth.user(jwt.tokenValue).path("id").stringValue() != subject) {
+            if (auth.user(jwt.tokenValue).path("id").stringValue(null) != subject) {
                 throw AccountException(AccountFailure.INVALID_CREDENTIALS)
             }
             jdbc.update(
