@@ -37,6 +37,7 @@ internal class PrayerFeed(
     private val jdbc: JdbcTemplate,
     private val topics: PrayerTopics,
     private val notifications: PrayerNotifications,
+    private val mentions: PrayerMentions,
 ) {
     @Transactional(readOnly = true)
     fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage =
@@ -83,6 +84,7 @@ internal class PrayerFeed(
         )
         jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
         insertTags(id, tags)
+        mentions.sync(account, id, title, body, tags.values)
         return topics.byId(account, id)
     }
 
@@ -103,7 +105,9 @@ internal class PrayerFeed(
             settings.visibility?.name, settings.visibility?.name, settings.groupId,
             settings.hideLikeCount, settings.hideShareCount, settings.commentsEnabled, id,
         )
-        return topics.byId(account, id)
+        return topics.byId(account, id).also { topic ->
+            if (settings.visibility != null) mentions.sync(account, id, topic.title, topic.body, topic.tags)
+        }
     }
 
     @Transactional
@@ -144,6 +148,7 @@ internal class PrayerFeed(
         }
         val topic = checkNotNull(topics.byRequest(account, key))
         insertTags(topic.id.toLong(), tags)
+        mentions.sync(account, topic.id.toLong(), title, body, tags.values)
         return topic.copy(tags = tags.values.toList())
     }
 
@@ -419,7 +424,7 @@ internal class PrayerFeed(
         val tags = linkedMapOf<String, String>()
         for (value in input) {
             val label = Normalizer.normalize(value.trim().removePrefix("#"), Normalizer.Form.NFC)
-            if (label.codePointCount(0, label.length) !in 1..30 || !tagCharacters.matches(label)) {
+            if (label.codePointCount(0, label.length) !in 1..30 || !(if (label.startsWith("@")) mentionTag else tagCharacters).matches(label)) {
                 invalid("태그는 문자, 숫자, 밑줄, 하이픈을 사용해 1~30자로 입력해 주세요.")
             }
             tags.putIfAbsent(label.lowercase(Locale.ROOT), label)
@@ -434,6 +439,7 @@ internal class PrayerFeed(
 
     private companion object {
         val inviteRandom = SecureRandom()
+        val mentionTag = Regex("""@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*""")
         val tagCharacters = Regex("[\\p{L}\\p{M}\\p{N}_-]+")
         val groupMapper = RowMapper { row, _ ->
             FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"), row.getBoolean("is_public"))

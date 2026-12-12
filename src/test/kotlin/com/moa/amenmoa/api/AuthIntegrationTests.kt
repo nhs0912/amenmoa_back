@@ -1,5 +1,6 @@
 package com.moa.amenmoa.api
 
+import com.moa.amenmoa.api.domain.feed.PrayerMentions
 import com.moa.amenmoa.api.domain.feed.PrayerNotifications
 
 import org.junit.jupiter.api.Test
@@ -19,6 +20,7 @@ import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Instant
+import java.time.LocalDate
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -54,6 +56,9 @@ class AuthIntegrationTests {
 
 	@Autowired
 	private lateinit var notifications: PrayerNotifications
+
+	@Autowired
+	private lateinit var mentions: PrayerMentions
 
 	private val client = HttpClient.newHttpClient()
 
@@ -322,6 +327,62 @@ class AuthIntegrationTests {
 		request("DELETE", roomPath, 204, token = owner)
 		request("PUT", presence, 404, token = invited)
 		assertEquals(0, request("GET", rooms, 200, token = owner).json().size())
+	}
+
+	@Test
+	fun prayerMentionsRespectVisibilityAndDigestCountsPeopleOnce() {
+		fun user(nickname: String): Pair<String, Long> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "mention-test-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			return token to request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue().toLong()
+		}
+		val (author, authorId) = user("prayer_author")
+		val (reader, readerId) = user("prayer_reader")
+		val (outsider, outsiderId) = user("prayer_outsider")
+		val feed = "/prayer-feed"
+		val inbox = "$feed/notifications"
+		fun items(token: String) = request("GET", inbox, 200, token = token).json().path("items")
+		val post = mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "For @prayer_reader",
+			"body" to "@PRAYER_READER. Contact me@prayer_outsider for details.",
+			"tags" to listOf("@prayer_reader"), "visibility" to "PUBLIC",
+		)
+		val id = request("POST", feed, 201, post, author).json().path("id").stringValue()
+		request("POST", feed, 201, post, author)
+		request("POST", feed, 201, post + ("requestId" to UUID.randomUUID().toString()) + ("visibility" to "PRIVATE"), author)
+		assertEquals(1, items(reader).size())
+		assertEquals("MENTION", items(reader)[0].path("kind").stringValue())
+		assertEquals(id, items(reader)[0].path("targetId").stringValue())
+		assertEquals(0, items(outsider).size())
+
+		val day = LocalDate.of(2000, 1, 2)
+		jdbc.update("UPDATE prayer_topic_mentions SET mentioned_at = '2000-01-02 00:00:00' WHERE topic_id = ?", id.toLong())
+		for ((index, prayer) in listOf(authorId to 65, authorId to 35, outsiderId to 70, readerId to 999).withIndex()) {
+			jdbc.update(
+				"""
+				INSERT INTO prayer_records (account_id, entry_id, title, seconds, prayed_at, note, kind, topic_id)
+				VALUES (?, ?, 'Prayer', ?, '2000-01-02 00:00:00', '', 'Prayer', ?)
+				""".trimIndent(), prayer.first, "mention-test-$index", prayer.second, id.toLong(),
+			)
+		}
+		mentions.publishDigests(day)
+		mentions.publishDigests(day)
+		val readerItems = items(reader)
+		assertEquals(2, readerItems.size())
+		assertEquals("MENTION_DIGEST", readerItems[0].path("kind").stringValue())
+		val digestUrl = "$inbox/mention-digests/${readerItems[0].path("targetId").stringValue()}"
+		request("GET", digestUrl, 404, token = outsider)
+		val digest = request("GET", digestUrl, 200, token = reader).json()
+		assertEquals(day.toString(), digest.path("day").stringValue())
+		val topic = digest.path("topics")[0]
+		assertEquals(id, topic.path("topicId").stringValue())
+		assertEquals(2, topic.path("participants").intValue())
+		assertEquals(170, topic.path("seconds").intValue())
+		request("PUT", "$feed/$id/settings", 200, mapOf("visibility" to "PRIVATE"), author)
+		assertEquals(0, request("GET", digestUrl, 200, token = reader).json().path("topics").size())
+		assertEquals(1, items(reader).size())
+		assertEquals(readerId, jdbc.queryForObject("SELECT account_id FROM prayer_mention_digests WHERE prayer_day = ?", Long::class.java, day))
 	}
 
 	@Test

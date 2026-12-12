@@ -8,12 +8,14 @@ import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST }
 
 internal data class NotificationPreferences(
     val groupInvite: Boolean,
     val comments: Boolean,
     val roomStart: Boolean,
+    val mentions: Boolean? = null,
+    val mentionDigest: Boolean? = null,
 )
 
 internal data class PrayerNotification(
@@ -36,8 +38,8 @@ internal class PrayerNotifications(
     fun list(account: Long, before: Long?): PrayerNotificationPage {
         val rows = jdbc.query(
             """
-            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id) AS destination,
-                COALESCE(g.name, t.title, r.title) AS target_title, n.created_at, n.read_at IS NOT NULL AS is_read
+            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id) AS destination,
+                COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR)) AS target_title, n.created_at, n.read_at IS NOT NULL AS is_read
             FROM prayer_notifications n
             $visibleTargets
             WHERE n.account_id = ? AND n.id < ? AND ($visible)
@@ -92,19 +94,42 @@ internal class PrayerNotifications(
     }
 
     fun preferences(account: Long): NotificationPreferences = jdbc.query(
-        "SELECT group_invite, comments, room_start FROM prayer_notification_preferences WHERE account_id = ?",
-        { row, _ -> NotificationPreferences(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3)) }, account,
-    ).firstOrNull() ?: NotificationPreferences(groupInvite = true, comments = false, roomStart = false)
+        "SELECT group_invite, comments, room_start, mentions, mention_digest FROM prayer_notification_preferences WHERE account_id = ?",
+        { row, _ -> NotificationPreferences(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5)) }, account,
+    ).firstOrNull() ?: NotificationPreferences(groupInvite = true, comments = false, roomStart = false, mentions = true, mentionDigest = true)
 
     fun savePreferences(account: Long, preferences: NotificationPreferences): NotificationPreferences {
         jdbc.update(
             """
-            INSERT INTO prayer_notification_preferences (account_id, group_invite, comments, room_start)
-            VALUES (?, ?, ?, ?) AS incoming ON DUPLICATE KEY UPDATE
-                group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start
+            INSERT INTO prayer_notification_preferences (account_id, group_invite, comments, room_start, mentions, mention_digest)
+            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE)) AS incoming ON DUPLICATE KEY UPDATE
+                group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start,
+                mentions = COALESCE(?, prayer_notification_preferences.mentions),
+                mention_digest = COALESCE(?, prayer_notification_preferences.mention_digest)
             """.trimIndent(), account, preferences.groupInvite, preferences.comments, preferences.roomStart,
+            preferences.mentions, preferences.mentionDigest, preferences.mentions, preferences.mentionDigest,
         )
-        return preferences
+        return preferences(account)
+    }
+
+    fun mentionAdded(account: Long, topic: Long) {
+        jdbc.update(
+            """
+            INSERT INTO prayer_notifications (account_id, kind, target_id, topic_id, created_at)
+            VALUES (?, 'MENTION', ?, ?, UTC_TIMESTAMP(6))
+            """.trimIndent(), account, topic, topic,
+        )
+        queueDelivery(account, NotificationKind.MENTION, topic)
+    }
+
+    fun mentionDigestAdded(account: Long, digest: Long) {
+        jdbc.update(
+            """
+            INSERT INTO prayer_notifications (account_id, kind, target_id, digest_id, created_at)
+            VALUES (?, 'MENTION_DIGEST', ?, ?, UTC_TIMESTAMP(6))
+            """.trimIndent(), account, digest, digest,
+        )
+        queueDelivery(account, NotificationKind.MENTION_DIGEST, digest)
     }
 
     // The originating change, inbox item, and delivery requests commit together.
@@ -196,6 +221,8 @@ internal class PrayerNotifications(
             CASE n.kind
                 WHEN 'GROUP_INVITE' THEN COALESCE(p.group_invite, TRUE)
                 WHEN 'ROOM_START' THEN COALESCE(p.room_start, FALSE)
+                WHEN 'MENTION' THEN COALESCE(p.mentions, TRUE)
+                WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
                 ELSE COALESCE(p.comments, FALSE)
             END
         """
@@ -203,11 +230,13 @@ internal class PrayerNotifications(
             LEFT JOIN prayer_feed_topics t ON t.id = n.topic_id
             LEFT JOIN prayer_groups g ON g.id = n.group_id
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
+            LEFT JOIN prayer_mention_digests dg ON dg.id = n.digest_id
         """
         val visible = """
             (g.id IS NOT NULL)
             OR (t.id IS NOT NULL AND (${PrayerTopics.accessFor("n.account_id")}))
             OR (r.id IS NOT NULL AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
+            OR dg.id IS NOT NULL
         """.trimIndent()
     }
 }

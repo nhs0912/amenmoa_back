@@ -35,6 +35,7 @@ internal class PrayerFeedController(
     private val avatars: PrayerAvatars,
     private val webPush: NotificationWebPush,
     private val notifications: PrayerNotifications,
+    private val mentions: PrayerMentions,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
@@ -52,6 +53,10 @@ internal class PrayerFeedController(
         @AuthenticationPrincipal jwt: Jwt,
         @RequestParam(required = false) before: Long?,
     ) = notifications.list(account(jwt), before)
+
+    @GetMapping("/notifications/mention-digests/{id}")
+    fun mentionDigest(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        mentions.digest(account(jwt), id)
 
     @GetMapping("/notifications/unread")
     fun unreadNotifications(@AuthenticationPrincipal jwt: Jwt) = notifications.count(account(jwt))
