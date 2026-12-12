@@ -44,8 +44,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             """
             INSERT INTO web_push_subscriptions (endpoint_hash, endpoint, account_id, delivered_through, retry_after)
             VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)) AS subscription
-            ON DUPLICATE KEY UPDATE delivered_through = IF(account_id = subscription.account_id, delivered_through,
-                subscription.delivered_through), account_id = subscription.account_id
+            ON DUPLICATE KEY UPDATE account_id = subscription.account_id
             """.trimIndent(),
             digest(endpoint), endpoint, account,
         )
