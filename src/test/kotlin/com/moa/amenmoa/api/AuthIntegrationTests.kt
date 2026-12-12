@@ -200,7 +200,8 @@ class AuthIntegrationTests {
 		assertTrue(members[0].path("owner").asBoolean())
 		val authorId = members[0].path("id").stringValue()
 		val successor = members[1].path("id").stringValue()
-		val topicPath = "$path/${last.path("id").stringValue()}"
+		val moderated = request("POST", path, 201, groupPost + ("requestId" to UUID.randomUUID().toString()), author).json()
+		val topicPath = "$path/${moderated.path("id").stringValue()}"
 		request("DELETE", topicPath, 404, token = follower)
 		request("PUT", "$path/groups/$groupId/owner/$authorId", 403, token = follower)
 		request("PUT", "$path/groups/$groupId/owner/$successor", 204, token = author)
