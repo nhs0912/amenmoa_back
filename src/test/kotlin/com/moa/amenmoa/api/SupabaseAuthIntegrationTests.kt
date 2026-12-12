@@ -112,6 +112,7 @@ class SupabaseAuthIntegrationTests {
     fun `private accounts only appear for exact username searches`() {
         val viewer = accessToken(UUID.randomUUID(), "privacy-viewer@example.test")
         val owner = accessToken(UUID.randomUUID(), "privacy-owner@example.test")
+        assertEquals(200, request("PUT", "/me/nickname", viewer, """{"nickname":"PrivacyViewer"}""").statusCode())
         assertEquals(200, request("PUT", "/me/nickname", owner, """{"nickname":"QuietPrayer"}""").statusCode())
         val privacy = "/prayer-feed/members/me/privacy"
         assertEquals(200, request("PUT", privacy, owner, """{"privateProfile":true}""").statusCode())
