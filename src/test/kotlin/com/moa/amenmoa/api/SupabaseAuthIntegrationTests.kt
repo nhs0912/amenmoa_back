@@ -159,6 +159,24 @@ class SupabaseAuthIntegrationTests {
     }
 
     @Test
+    fun `contact link only verifies for its owner once`() {
+        val owner = accessToken(UUID.randomUUID(), "", providers = listOf("kakao"))
+        val other = accessToken(UUID.randomUUID(), "", providers = listOf("kakao"))
+        val path = "/me/contact-email"
+        val email = "link-contact@example.test"
+        Mockito.`when`(emailAvailability.isAvailable(email)).thenReturn(true)
+        assertEquals(204, request("POST", "$path/request", owner,
+            json.writeValueAsString(mapOf("email" to email))).statusCode())
+        val linkToken = Mockito.mockingDetails(contactEmailDelivery).invocations.single().getArgument<String>(2)
+        fun verify(token: String) = request("POST", "$path/verify", token,
+            json.writeValueAsString(mapOf("linkToken" to linkToken)))
+        assertEquals(400, verify(other).statusCode())
+        assertEquals(204, verify(owner).statusCode())
+        assertEquals(400, verify(owner).statusCode())
+        assertEquals(email, json.readTree(request("GET", "/me", owner).body()).path("contactEmail").stringValue())
+    }
+
+    @Test
     fun `withdrawal blocks access and purges only after seven days`() {
         val subject = UUID.randomUUID()
         val token = accessToken(subject, "withdrawal@example.test")

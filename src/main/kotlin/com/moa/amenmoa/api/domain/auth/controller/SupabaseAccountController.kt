@@ -54,7 +54,7 @@ class SupabaseAccountController(
     @PostMapping("$CONTACT_EMAIL_PATH/verify")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun verifyContactEmail(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ContactEmailCodeRequest) {
-        accounts.verifyContactEmail(jwt, request.email, request.code)
+        accounts.verifyContactEmail(jwt, request.email, request.code, request.linkToken)
     }
 
     @PostMapping(ACCOUNT_WITHDRAWAL_PATH)
@@ -67,4 +67,4 @@ class SupabaseAccountController(
     fun me(@AuthenticationPrincipal jwt: Jwt): AccountResponse = accounts.resolve(jwt)
 }
 
-data class ContactEmailCodeRequest(val email: String, val code: String)
+data class ContactEmailCodeRequest(val email: String? = null, val code: String? = null, val linkToken: String? = null)

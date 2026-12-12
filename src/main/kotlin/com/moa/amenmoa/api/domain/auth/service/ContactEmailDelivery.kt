@@ -25,7 +25,7 @@ internal class ContactEmailDelivery(
                 .apply { setReadTimeout(Duration.ofSeconds(4)) },
         ).build()
 
-    fun send(email: String, code: String) {
+    fun send(email: String, code: String, linkToken: String) {
         if (key.isBlank()) unavailable()
         try {
             http.post().uri("/emails")
@@ -41,8 +41,12 @@ internal class ContactEmailDelivery(
                             <p style="font-weight:bold;color:#174c3b">아멘모아 AmenMoa</p>
                             <h2>새 연락처 이메일을 인증해 주세요</h2>
                             <p>Confirm your new contact email address</p>
-                            <p>아멘모아에서 아래 인증번호를 입력해 주세요. 10분 동안 사용할 수 있습니다.</p>
-                            <p>Enter this code in AmenMoa. It expires in 10 minutes.</p>
+                            <p><a href="https://www.amenmoa.com/#contact_email_token=$linkToken"
+                              style="display:inline-block;padding:14px 24px;background:#174c3b;border-radius:10px;color:#fff;text-decoration:none;font-weight:bold">
+                              이메일 인증하기 · Confirm email</a></p>
+                            <p>아멘모아에 로그인한 브라우저에서 이 버튼을 눌러 주세요. 인증번호로도 완료할 수 있습니다.</p>
+                            <p>Open this link in a browser where you are signed in to AmenMoa, or enter the code below.</p>
+                            <p>링크와 인증번호는 10분 동안 유효합니다. Both expire in 10 minutes.</p>
                             <p style="font-size:26px;font-weight:bold;color:#174c3b;letter-spacing:4px">$code</p>
                             <p>직접 요청하지 않았다면 이 메일을 무시해 주세요.</p>
                             <p>If you did not request this change, you can ignore this email.</p>

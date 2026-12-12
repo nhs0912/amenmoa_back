@@ -111,47 +111,57 @@ class SupabaseAccountService internal constructor(
         val email = credentials.normalizeEmail(input)
         requireAvailableContactEmail(account, email)
         val code = random.nextInt(100_000_000).toString().padStart(8, '0')
+        val linkToken = UUID.randomUUID().toString()
         val updated = jdbc.update(
             """
             UPDATE accounts
-            SET pending_contact_email = ?, contact_email_code = ?, contact_email_attempts = 0,
+            SET pending_contact_email = ?, contact_email_code = ?, contact_email_link = ?, contact_email_attempts = 0,
                 contact_email_code_sent_at = UTC_TIMESTAMP(6)
             WHERE id = ? AND withdrawal_requested_at IS NULL
               AND (contact_email_code_sent_at IS NULL
                    OR contact_email_code_sent_at <= UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE)
             """.trimIndent(),
-            email, passwordEncoder.encode(code), account.id,
+            email, passwordEncoder.encode(code), passwordEncoder.encode(linkToken), account.id,
         )
         if (updated == 0) throw AccountException(AccountFailure.CONTACT_EMAIL_RATE_LIMITED)
-        contactEmailDelivery.send(email, code)
+        contactEmailDelivery.send(email, code, linkToken)
     }
 
     @Transactional(noRollbackFor = [AccountException::class])
-    fun verifyContactEmail(jwt: Jwt, input: String, code: String) {
-        if (!code.matches(Regex("[0-9]{8}"))) invalidContactCode()
+    fun verifyContactEmail(jwt: Jwt, input: String?, code: String?, linkToken: String?) {
+        val fromLink = linkToken != null
+        val proof = if (fromLink) linkToken else code
+        if (proof == null || (fromLink && !proof.matches(Regex("[a-f0-9-]{36}"))) ||
+            (!fromLink && (input == null || !proof.matches(Regex("[0-9]{8}"))))
+        ) invalidContactCode()
         val account = resolve(jwt)
         val pending = jdbc.query(
             """
-            SELECT pending_contact_email, contact_email_code FROM accounts
-            WHERE id = ? AND withdrawal_requested_at IS NULL AND contact_email_attempts < 5
+            SELECT pending_contact_email, contact_email_code, contact_email_link FROM accounts
+            WHERE id = ? AND withdrawal_requested_at IS NULL AND (? OR contact_email_attempts < 5)
               AND contact_email_code_sent_at > UTC_TIMESTAMP(6) - INTERVAL 10 MINUTE
               AND pending_contact_email IS NOT NULL
             FOR UPDATE
             """.trimIndent(),
-            { row, _ -> row.getString("pending_contact_email") to row.getString("contact_email_code") },
-            account.id,
+            { row, _ ->
+                row.getString("pending_contact_email") to
+                    row.getString(if (fromLink) "contact_email_link" else "contact_email_code")
+            },
+            account.id, fromLink,
         ).firstOrNull() ?: invalidContactCode()
         val (email, hash) = pending
-        if (credentials.normalizeEmail(input) != email) invalidContactCode()
-        if (!passwordEncoder.matches(code, hash)) {
-            jdbc.update("UPDATE accounts SET contact_email_attempts = contact_email_attempts + 1 WHERE id = ?", account.id)
+        if (input != null && credentials.normalizeEmail(input) != email) invalidContactCode()
+        if (hash == null || !passwordEncoder.matches(proof, hash)) {
+            if (!fromLink) {
+                jdbc.update("UPDATE accounts SET contact_email_attempts = contact_email_attempts + 1 WHERE id = ?", account.id)
+            }
             invalidContactCode()
         }
         requireAvailableContactEmail(account, email)
         try {
             jdbc.update(
                 """
-                UPDATE accounts SET contact_email = ?, pending_contact_email = NULL, contact_email_code = NULL
+                UPDATE accounts SET contact_email = ?, pending_contact_email = NULL, contact_email_code = NULL, contact_email_link = NULL
                 WHERE id = ?
                 """.trimIndent(),
                 email, account.id,
