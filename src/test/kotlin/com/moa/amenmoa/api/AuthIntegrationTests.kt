@@ -404,6 +404,17 @@ class AuthIntegrationTests {
 		fun unread(token: String) =
 			request("GET", "$inbox/unread", 200, token = token).json().path("unreadCount").intValue()
 
+		val subscription = mapOf("endpoint" to "https://web.push.apple.com/amenmoa-test-${UUID.randomUUID()}")
+		val subscriptionPath = "$inbox/subscription"
+		fun registered(token: String) = request("POST", "$subscriptionPath/status", 200, subscription, token)
+			.json().path("registered").asBoolean()
+		assertFalse(registered(reader))
+		request("PUT", subscriptionPath, 204, subscription, reader)
+		assertTrue(registered(reader))
+		assertFalse(registered(outsider))
+		request("DELETE", subscriptionPath, 204, subscription, reader)
+		assertFalse(registered(reader))
+
 		val group = request("POST", "$feed/groups", 201, mapOf(
 			"requestId" to UUID.randomUUID().toString(), "name" to "알림 모임",
 			"inviteeIds" to listOf(readerId),

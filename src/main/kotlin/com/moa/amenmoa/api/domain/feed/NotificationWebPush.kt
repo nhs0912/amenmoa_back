@@ -25,6 +25,7 @@ import java.util.HexFormat
 
 internal data class PushRegistration(val endpoint: String)
 internal data class PushKeyResponse(val publicKey: String)
+internal data class PushSubscriptionStatus(val registered: Boolean)
 
 @Service
 internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val json: JsonMapper) {
@@ -48,6 +49,14 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             """.trimIndent(),
             digest(endpoint), endpoint, account,
         )
+    }
+
+    fun subscriptionStatus(account: Long, endpoint: String): PushSubscriptionStatus {
+        requireEndpoint(endpoint)
+        return PushSubscriptionStatus(jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM web_push_subscriptions WHERE endpoint_hash = ? AND account_id = ?)",
+            Boolean::class.java, digest(endpoint), account,
+        ) == true)
     }
 
     fun unsubscribe(account: Long, endpoint: String) {
