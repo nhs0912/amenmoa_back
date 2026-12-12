@@ -31,7 +31,7 @@ class AuthExceptionHandler {
     @ExceptionHandler(AccountException::class)
     fun accountError(exception: AccountException): ResponseEntity<ErrorResponse> {
         val status = when (exception.failure) {
-            AccountFailure.INVALID_EMAIL, AccountFailure.INVALID_NICKNAME, AccountFailure.INVALID_PASSWORD ->
+            AccountFailure.INVALID_CONTACT_EMAIL_CODE, AccountFailure.INVALID_EMAIL, AccountFailure.INVALID_NICKNAME, AccountFailure.INVALID_PASSWORD ->
                 HttpStatus.BAD_REQUEST
             AccountFailure.EMAIL_TAKEN, AccountFailure.NICKNAME_TAKEN -> HttpStatus.CONFLICT
             AccountFailure.ACCOUNT_WITHDRAWAL_PENDING -> HttpStatus.GONE
@@ -41,7 +41,8 @@ class AuthExceptionHandler {
             AccountFailure.SUPABASE_MFA_ENABLED,
             AccountFailure.SUPABASE_REAUTHENTICATION_REQUIRED,
             AccountFailure.SUPABASE_VERIFIED_EMAIL_REQUIRED -> HttpStatus.FORBIDDEN
-            AccountFailure.LOGIN_RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS
+            AccountFailure.CONTACT_EMAIL_RATE_LIMITED, AccountFailure.LOGIN_RATE_LIMITED -> HttpStatus.TOO_MANY_REQUESTS
+            AccountFailure.CONTACT_EMAIL_DELIVERY_UNAVAILABLE,
             AccountFailure.ACCOUNT_WITHDRAWAL_UNAVAILABLE,
             AccountFailure.SUPABASE_LOGIN_UNAVAILABLE,
             AccountFailure.SPRING_PASSWORD_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE

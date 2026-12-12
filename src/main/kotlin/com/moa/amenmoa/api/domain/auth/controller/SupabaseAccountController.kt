@@ -45,10 +45,16 @@ class SupabaseAccountController(
         @RequestBody request: NicknameRequest,
     ): AccountResponse = accounts.saveNickname(jwt, request.nickname)
 
-    @PutMapping(CONTACT_EMAIL_PATH)
+    @PostMapping("$CONTACT_EMAIL_PATH/request")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun updateContactEmail(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: EmailRequest) {
-        accounts.saveContactEmail(jwt, request.email)
+        accounts.requestContactEmailChange(jwt, request.email)
+    }
+
+    @PostMapping("$CONTACT_EMAIL_PATH/verify")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun verifyContactEmail(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ContactEmailCodeRequest) {
+        accounts.verifyContactEmail(jwt, request.email, request.code)
     }
 
     @PostMapping(ACCOUNT_WITHDRAWAL_PATH)
@@ -60,3 +66,5 @@ class SupabaseAccountController(
     @GetMapping(CURRENT_ACCOUNT_PATH)
     fun me(@AuthenticationPrincipal jwt: Jwt): AccountResponse = accounts.resolve(jwt)
 }
+
+data class ContactEmailCodeRequest(val email: String, val code: String)

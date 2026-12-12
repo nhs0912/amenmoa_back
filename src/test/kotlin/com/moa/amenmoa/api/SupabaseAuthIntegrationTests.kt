@@ -6,6 +6,7 @@ import com.moa.amenmoa.api.domain.auth.service.AccountWithdrawalBatch
 import com.moa.amenmoa.api.domain.auth.service.SupabaseAccountAdmin
 import com.moa.amenmoa.api.domain.auth.service.SupabaseAuthServer
 import com.moa.amenmoa.api.domain.auth.service.SupabaseEmailAvailability
+import com.moa.amenmoa.api.domain.auth.service.ContactEmailDelivery
 import com.moa.amenmoa.api.domain.auth.service.SupabaseVerifiedEmail
 import com.moa.amenmoa.api.global.security.createSupabaseJwtDecoder
 import com.nimbusds.jose.JOSEObjectType
@@ -91,6 +92,9 @@ class SupabaseAuthIntegrationTests {
     @MockitoBean
     private lateinit var emailAvailability: SupabaseEmailAvailability
 
+    @MockitoBean
+    private lateinit var contactEmailDelivery: ContactEmailDelivery
+
     @Autowired
     private lateinit var withdrawalBatch: AccountWithdrawalBatch
 
@@ -133,10 +137,19 @@ class SupabaseAuthIntegrationTests {
         fun body(email: String) = json.writeValueAsString(mapOf("email" to email))
 
         Mockito.`when`(emailAvailability.isAvailable("contact@example.test")).thenReturn(true)
-        assertEquals(204, request("PUT", path, token, body("Contact@Example.test")).statusCode())
+        assertEquals(204, request("POST", "$path/request", token, body("Contact@Example.test")).statusCode())
+        val code = Mockito.mockingDetails(contactEmailDelivery).invocations.single().getArgument<String>(1)
+        val unchanged = json.readTree(request("GET", "/me", token).body()).path("contactEmail")
+        assertTrue(unchanged.isNull || unchanged.isMissingNode)
+        val wrong = if (code == "00000000") "11111111" else "00000000"
+        fun verify(value: String) = request("POST", "$path/verify", token,
+            json.writeValueAsString(mapOf("email" to "contact@example.test", "code" to value)))
+        assertEquals(400, verify(wrong).statusCode())
+        assertEquals(204, verify(code).statusCode())
+        assertEquals(400, verify(code).statusCode())
 
         Mockito.`when`(emailAvailability.isAvailable("existing@example.test")).thenReturn(false)
-        val duplicate = request("PUT", path, token, body("existing@example.test"))
+        val duplicate = request("POST", "$path/request", token, body("existing@example.test"))
         assertEquals(409, duplicate.statusCode())
         assertEquals("EMAIL_TAKEN", json.readTree(duplicate.body()).path("code").stringValue())
         assertEquals(

@@ -9,6 +9,9 @@ import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.stereotype.Service
+import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.transaction.annotation.Transactional
+import java.security.SecureRandom
 import tools.jackson.databind.json.JsonMapper
 import java.util.Locale
 import java.util.UUID
@@ -23,6 +26,8 @@ class SupabaseAccountService internal constructor(
     private val admin: SupabaseAccountAdmin,
     private val emailAvailability: SupabaseEmailAvailability,
     private val credentials: AccountCredentials,
+    private val contactEmailDelivery: ContactEmailDelivery,
+    private val passwordEncoder: PasswordEncoder,
 ) {
     fun isNicknameAvailable(jwt: Jwt, nickname: String): Boolean {
         val normalized = normalizeNickname(nickname)
@@ -101,25 +106,72 @@ class SupabaseAccountService internal constructor(
         )
     }
 
-    fun saveContactEmail(jwt: Jwt, input: String) {
+    fun requestContactEmailChange(jwt: Jwt, input: String) {
         val account = resolve(jwt)
         val email = credentials.normalizeEmail(input)
-        // The legacy email mirror can contain an address from a separate Spring account.
-        val legacyOwner = accounts.findByEmail(email)
-        if ((legacyOwner != null && legacyOwner.id != account.id) ||
-            (account.email?.trim()?.lowercase(Locale.ROOT) != email && !emailAvailability.isAvailable(email))
-        ) {
-            throw AccountException(AccountFailure.EMAIL_TAKEN)
+        requireAvailableContactEmail(account, email)
+        val code = random.nextInt(100_000_000).toString().padStart(8, '0')
+        val updated = jdbc.update(
+            """
+            UPDATE accounts
+            SET pending_contact_email = ?, contact_email_code = ?, contact_email_attempts = 0,
+                contact_email_code_sent_at = UTC_TIMESTAMP(6)
+            WHERE id = ? AND withdrawal_requested_at IS NULL
+              AND (contact_email_code_sent_at IS NULL
+                   OR contact_email_code_sent_at <= UTC_TIMESTAMP(6) - INTERVAL 1 MINUTE)
+            """.trimIndent(),
+            email, passwordEncoder.encode(code), account.id,
+        )
+        if (updated == 0) throw AccountException(AccountFailure.CONTACT_EMAIL_RATE_LIMITED)
+        contactEmailDelivery.send(email, code)
+    }
+
+    @Transactional(noRollbackFor = [AccountException::class])
+    fun verifyContactEmail(jwt: Jwt, input: String, code: String) {
+        if (!code.matches(Regex("[0-9]{8}"))) invalidContactCode()
+        val account = resolve(jwt)
+        val pending = jdbc.query(
+            """
+            SELECT pending_contact_email, contact_email_code FROM accounts
+            WHERE id = ? AND withdrawal_requested_at IS NULL AND contact_email_attempts < 5
+              AND contact_email_code_sent_at > UTC_TIMESTAMP(6) - INTERVAL 10 MINUTE
+              AND pending_contact_email IS NOT NULL
+            FOR UPDATE
+            """.trimIndent(),
+            { row, _ -> row.getString("pending_contact_email") to row.getString("contact_email_code") },
+            account.id,
+        ).firstOrNull() ?: invalidContactCode()
+        val (email, hash) = pending
+        if (credentials.normalizeEmail(input) != email) invalidContactCode()
+        if (!passwordEncoder.matches(code, hash)) {
+            jdbc.update("UPDATE accounts SET contact_email_attempts = contact_email_attempts + 1 WHERE id = ?", account.id)
+            invalidContactCode()
         }
+        requireAvailableContactEmail(account, email)
         try {
-            val updated = jdbc.update(
-                "UPDATE accounts SET contact_email = ? WHERE id = ? AND withdrawal_requested_at IS NULL",
+            jdbc.update(
+                """
+                UPDATE accounts SET contact_email = ?, pending_contact_email = NULL, contact_email_code = NULL
+                WHERE id = ?
+                """.trimIndent(),
                 email, account.id,
             )
-            if (updated == 0) withdrawalPending()
         } catch (_: DuplicateKeyException) {
             throw AccountException(AccountFailure.EMAIL_TAKEN)
         }
+    }
+
+    private fun invalidContactCode(): Nothing = throw AccountException(AccountFailure.INVALID_CONTACT_EMAIL_CODE)
+
+    private fun requireAvailableContactEmail(account: AccountResponse, email: String) {
+        val legacyOwner = accounts.findByEmail(email)
+        val contactOwner = jdbc.query(
+            "SELECT id FROM accounts WHERE contact_email = ?", { row, _ -> row.getLong("id") }, email,
+        ).firstOrNull()
+        if ((contactOwner != null && contactOwner != account.id) ||
+            (legacyOwner != null && legacyOwner.id != account.id) ||
+            (account.email?.trim()?.lowercase(Locale.ROOT) != email && !emailAvailability.isAvailable(email))
+        ) throw AccountException(AccountFailure.EMAIL_TAKEN)
     }
 
     fun requestWithdrawal(jwt: Jwt) {
@@ -163,6 +215,7 @@ class SupabaseAccountService internal constructor(
     private fun subject(jwt: Jwt): String = UUID.fromString(requireNotNull(jwt.subject)).toString()
 
     private companion object {
+        val random = SecureRandom()
         const val defaultNickname = "아멘모아 회원"
     }
 }

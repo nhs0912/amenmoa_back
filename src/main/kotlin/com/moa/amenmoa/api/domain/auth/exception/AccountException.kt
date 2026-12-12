@@ -2,6 +2,9 @@ package com.moa.amenmoa.api.domain.auth.exception
 
 enum class AccountFailure {
     INVALID_EMAIL,
+    INVALID_CONTACT_EMAIL_CODE,
+    CONTACT_EMAIL_RATE_LIMITED,
+    CONTACT_EMAIL_DELIVERY_UNAVAILABLE,
     INVALID_NICKNAME,
     INVALID_PASSWORD,
     EMAIL_TAKEN,
