@@ -1,5 +1,7 @@
 package com.moa.amenmoa.api
 
+import com.moa.amenmoa.api.domain.feed.PrayerNotifications
+
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -16,6 +18,7 @@ import org.testcontainers.mysql.MySQLContainer
 import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.time.Instant
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -48,6 +51,9 @@ class AuthIntegrationTests {
 
 	@Autowired
 	private lateinit var passwords: PasswordEncoder
+
+	@Autowired
+	private lateinit var notifications: PrayerNotifications
 
 	private val client = HttpClient.newHttpClient()
 
@@ -316,6 +322,83 @@ class AuthIntegrationTests {
 		request("DELETE", roomPath, 204, token = owner)
 		request("PUT", presence, 404, token = invited)
 		assertEquals(0, request("GET", rooms, 200, token = owner).json().size())
+	}
+
+	@Test
+	fun notificationsAreReadableOnlyByTheRecipientAndPublishedOnce() {
+		fun user(nickname: String): Pair<String, String> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "notification-test-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			val id = request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue()
+			return token to id
+		}
+
+		val (owner, _) = user("알림모임장")
+		val (reader, readerId) = user("알림수신자")
+		val (outsider, _) = user("알림다른사람")
+		val feed = "/prayer-feed"
+		val inbox = "$feed/notifications"
+		fun items(token: String) = request("GET", inbox, 200, token = token).json().path("items")
+		fun unread(token: String) =
+			request("GET", "$inbox/unread", 200, token = token).json().path("unreadCount").intValue()
+
+		val group = request("POST", "$feed/groups", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "name" to "알림 모임",
+			"inviteeIds" to listOf(readerId),
+		), owner).json().path("id").stringValue()
+		val invite = items(reader)[0]
+		assertEquals("GROUP_INVITE", invite.path("kind").stringValue())
+		assertEquals(group, invite.path("targetId").stringValue())
+		assertEquals(group, request("GET", "$feed/group-invitations?group=$group", 200, token = reader)
+			.json()[0].path("id").stringValue())
+		val read = "$inbox/${invite.path("id").stringValue()}/read"
+		request("PUT", read, 404, token = outsider)
+		request("PUT", read, 204, token = reader)
+		request("PUT", read, 204, token = reader)
+		assertEquals(0, unread(reader))
+		request("PUT", "$feed/group-invitations/$group", 204, mapOf("accept" to true), reader)
+
+		val defaults = request("GET", "$inbox/preferences", 200, token = reader).json()
+		assertTrue(defaults.path("groupInvite").asBoolean())
+		assertFalse(defaults.path("comments").asBoolean())
+		request("PUT", "$inbox/preferences", 200, mapOf(
+			"groupInvite" to false, "comments" to true, "roomStart" to true,
+		), reader)
+		assertTrue(request("GET", "$inbox/preferences", 200, token = reader).json().path("roomStart").asBoolean())
+
+		val topic = request("POST", feed, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "알림 기도제목",
+			"body" to "기도 내용", "visibility" to "GROUP", "groupId" to group,
+		), owner).json().path("id").stringValue()
+		val commentPath = "$feed/$topic/comments"
+		val commentRequest = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "같이 기도해요")
+		val comment = request("POST", commentPath, 201, commentRequest, reader).json().path("id").stringValue()
+		request("POST", commentPath, 201, commentRequest, reader)
+		assertEquals(1, unread(owner))
+		assertEquals("COMMENT", items(owner)[0].path("kind").stringValue())
+		request("POST", commentPath, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "parentId" to comment, "body" to "고마워요",
+		), owner)
+		assertEquals("REPLY", items(reader)[0].path("kind").stringValue())
+		assertEquals(0, unread(outsider))
+
+		val room = request("POST", "$feed/rooms", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "예약된 알림 기도방",
+			"groupIds" to listOf(group), "guestIds" to listOf(readerId),
+			"startsAt" to Instant.now().plusSeconds(3600).toString(),
+		), owner).json().path("id").stringValue()
+		notifications.publishStartedRooms()
+		assertEquals(1, unread(reader))
+		jdbc.update("UPDATE prayer_rooms SET starts_at = UTC_TIMESTAMP(6), notification_due_at = UTC_TIMESTAMP(6) WHERE id = ?", room.toLong())
+		notifications.publishStartedRooms()
+		notifications.publishStartedRooms()
+		assertEquals(2, unread(reader))
+		assertEquals("ROOM_START", items(reader)[0].path("kind").stringValue())
+		request("GET", "$feed/rooms/$room", 404, token = outsider)
+		request("GET", "$feed/rooms/$room", 200, token = reader)
+		request("PUT", "$inbox/read", 204, token = reader)
+		assertEquals(0, unread(reader))
 	}
 
 	@Test

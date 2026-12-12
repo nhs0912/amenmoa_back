@@ -33,7 +33,11 @@ internal enum class ConnectionList { FOLLOWERS, FOLLOWING }
 internal data class ConnectionPage(val items: List<FeedMember>, val nextBefore: String?)
 
 @Service
-internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: PrayerTopics) {
+internal class PrayerFeed(
+    private val jdbc: JdbcTemplate,
+    private val topics: PrayerTopics,
+    private val notifications: PrayerNotifications,
+) {
     @Transactional(readOnly = true)
     fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage =
         topics.timeline(account, source, before)
@@ -353,6 +357,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
                         """.trimIndent(),
                         groupId, invitee, groupId,
                     )
+                    notifications.groupInvited(groupId, invitee)
                 }
                 return group
             }
@@ -377,6 +382,7 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
             { row, _ -> row.getLong("id") }, normalized,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "초대 코드에 해당하는 모임이 없어요.")
         addMembership(account, id)
+        notifications.markInvitationRead(account, id)
     }
 
     fun leave(account: Long, group: Long) {

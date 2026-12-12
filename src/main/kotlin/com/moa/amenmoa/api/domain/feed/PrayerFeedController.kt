@@ -33,7 +33,8 @@ internal class PrayerFeedController(
     private val community: PrayerCommunity,
     private val interactions: PrayerTopicInteractions,
     private val avatars: PrayerAvatars,
-    private val webPush: InvitationWebPush,
+    private val webPush: NotificationWebPush,
+    private val notifications: PrayerNotifications,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
@@ -45,6 +46,32 @@ internal class PrayerFeedController(
         AuthMode.SPRING -> jwt.subject?.toLongOrNull()
             ?: throw FeedFailure(HttpStatus.UNAUTHORIZED, "다시 로그인해 주세요.")
     }
+
+    @GetMapping("/notifications")
+    fun notifications(
+        @AuthenticationPrincipal jwt: Jwt,
+        @RequestParam(required = false) before: Long?,
+    ) = notifications.list(account(jwt), before)
+
+    @GetMapping("/notifications/unread")
+    fun unreadNotifications(@AuthenticationPrincipal jwt: Jwt) = notifications.count(account(jwt))
+
+    @PutMapping("/notifications/{id}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun readNotification(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        notifications.markRead(account(jwt), id)
+
+    @PutMapping("/notifications/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun readAllNotifications(@AuthenticationPrincipal jwt: Jwt) = notifications.markAllRead(account(jwt))
+
+    @GetMapping("/notifications/preferences")
+    fun notificationPreferences(@AuthenticationPrincipal jwt: Jwt) = notifications.preferences(account(jwt))
+
+    @PutMapping("/notifications/preferences")
+    fun updateNotificationPreferences(
+        @AuthenticationPrincipal jwt: Jwt, @RequestBody preferences: NotificationPreferences,
+    ) = notifications.savePreferences(account(jwt), preferences)
 
     @GetMapping("/notifications/push-key")
     fun pushKey(@AuthenticationPrincipal jwt: Jwt): PushKeyResponse {
@@ -295,7 +322,10 @@ internal class PrayerFeedController(
     ) = community.setVisibility(account(jwt), id, request)
 
     @GetMapping("/group-invitations")
-    fun invitations(@AuthenticationPrincipal jwt: Jwt) = community.invitations(account(jwt))
+    fun invitations(
+        @AuthenticationPrincipal jwt: Jwt,
+        @RequestParam(required = false) group: Long?,
+    ) = community.invitations(account(jwt), group)
 
     @PutMapping("/group-invitations/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -319,6 +349,10 @@ internal class PrayerFeedController(
 
     @GetMapping("/rooms")
     fun rooms(@AuthenticationPrincipal jwt: Jwt) = community.rooms(account(jwt))
+
+    @GetMapping("/rooms/{id}")
+    fun roomDetails(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        community.roomDetails(account(jwt), id)
 
     @PostMapping("/rooms")
     @ResponseStatus(HttpStatus.CREATED)

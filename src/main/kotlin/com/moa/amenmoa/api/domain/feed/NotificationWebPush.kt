@@ -1,5 +1,6 @@
 package com.moa.amenmoa.api.domain.feed
 
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
@@ -19,7 +20,6 @@ import java.security.spec.ECGenParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDateTime
 import java.util.Base64
 import java.util.HexFormat
 
@@ -27,7 +27,8 @@ internal data class PushRegistration(val endpoint: String)
 internal data class PushKeyResponse(val publicKey: String)
 
 @Service
-internal class InvitationWebPush(private val jdbc: JdbcTemplate, private val json: JsonMapper) {
+internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val json: JsonMapper) {
+    private val logger = LoggerFactory.getLogger(javaClass)
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private val client = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(4))
@@ -54,39 +55,52 @@ internal class InvitationWebPush(private val jdbc: JdbcTemplate, private val jso
         jdbc.update("DELETE FROM web_push_subscriptions WHERE endpoint_hash = ? AND account_id = ?", digest(endpoint), account)
     }
 
-    @Scheduled(fixedDelay = 30_000)
-    fun sendInvitations() {
+    @Scheduled(fixedDelay = 15_000)
+    fun sendNotifications() {
+        jdbc.update("DELETE FROM prayer_notification_deliveries WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 500")
         val rows = jdbc.query(
             """
-            SELECT s.endpoint_hash, s.endpoint, s.account_id, MAX(i.created_at) AS latest
-            FROM web_push_subscriptions s
+            SELECT d.notification_id, s.endpoint_hash, s.endpoint, s.account_id
+            FROM prayer_notification_deliveries d
+            JOIN prayer_notifications n ON n.id = d.notification_id AND n.read_at IS NULL
+            JOIN web_push_subscriptions s ON s.endpoint_hash = d.endpoint_hash AND s.account_id = n.account_id
             JOIN accounts a ON a.id = s.account_id AND a.withdrawal_requested_at IS NULL
-            JOIN prayer_group_invitations i ON i.account_id = s.account_id AND i.decision IS NULL
-                 AND i.created_at > s.delivered_through
-            WHERE s.retry_after <= UTC_TIMESTAMP(6)
-            GROUP BY s.endpoint_hash, s.endpoint, s.account_id
-            ORDER BY MIN(s.retry_after) LIMIT 25
+            LEFT JOIN prayer_notification_preferences p ON p.account_id = s.account_id
+            ${PrayerNotifications.visibleTargets}
+            WHERE d.retry_after <= UTC_TIMESTAMP(6) AND d.expires_at > UTC_TIMESTAMP(6)
+              AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})
+            ORDER BY d.retry_after, d.notification_id LIMIT 25
             """.trimIndent(),
-        ) { row, _ ->
-            Pending(row.getString("endpoint_hash"), row.getString("endpoint"), row.getLong("account_id"),
-                row.getObject("latest", LocalDateTime::class.java))
-        }
+            { row, _ ->
+                Pending(row.getLong("notification_id"), row.getString("endpoint_hash"),
+                    row.getString("endpoint"), row.getLong("account_id"))
+            },
+        )
         for (pending in rows) {
-            // Reserve before making the network call so rolling replicas don't both deliver.
+            // Reserve the job before making the network call. The lease also backs off retries.
             if (jdbc.update(
                     """
-                    UPDATE web_push_subscriptions SET retry_after = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE
-                    WHERE endpoint_hash = ? AND account_id = ? AND retry_after <= UTC_TIMESTAMP(6) AND delivered_through < ?
-                    """.trimIndent(), pending.hash, pending.account, pending.latest,
+                    UPDATE prayer_notification_deliveries SET retry_after = UTC_TIMESTAMP(6) + INTERVAL 5 MINUTE
+                    WHERE notification_id = ? AND endpoint_hash = ? AND retry_after <= UTC_TIMESTAMP(6)
+                    """.trimIndent(), pending.notification, pending.hash,
                 ) != 1
             ) continue
-            val status = runCatching { deliver(requireEndpoint(pending.endpoint)) }.getOrNull()
-            when (status ?: 0) {
+            val status = try {
+                deliver(requireEndpoint(pending.endpoint))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            } catch (error: Exception) {
+                logger.warn("Web Push transport failed: {}", error.javaClass.simpleName)
+                continue
+            }
+            when (status) {
                 404, 410 -> unsubscribe(pending.account, pending.endpoint)
                 in 200..299 -> jdbc.update(
-                    "UPDATE web_push_subscriptions SET delivered_through = ? WHERE endpoint_hash = ? AND account_id = ?",
-                    pending.latest, pending.hash, pending.account,
+                    "DELETE FROM prayer_notification_deliveries WHERE notification_id = ? AND endpoint_hash = ?",
+                    pending.notification, pending.hash,
                 )
+                else -> logger.warn("Web Push provider returned HTTP {}", status)
             }
         }
     }
@@ -148,5 +162,5 @@ internal class InvitationWebPush(private val jdbc: JdbcTemplate, private val jso
         return url
     }
 
-    private data class Pending(val hash: String, val endpoint: String, val account: Long, val latest: LocalDateTime)
+    private data class Pending(val notification: Long, val hash: String, val endpoint: String, val account: Long)
 }

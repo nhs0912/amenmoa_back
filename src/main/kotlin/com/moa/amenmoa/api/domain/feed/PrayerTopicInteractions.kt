@@ -29,6 +29,7 @@ internal data class FeedCommentPage(val items: List<FeedComment>, val nextBefore
 internal class PrayerTopicInteractions(
     private val jdbc: JdbcTemplate,
     private val topics: PrayerTopics,
+    private val notifications: PrayerNotifications,
 ) {
     @Transactional
     fun react(account: Long, id: Long, code: String?): FeedTopic {
@@ -110,10 +111,12 @@ internal class PrayerTopicInteractions(
             """.trimIndent(),
             id, account, key, body, request.parentId,
         )
-        return jdbc.query(
+        val saved = jdbc.query(
             "$commentSelect WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
             commentMapper(account), account, id, account, key,
         ).single()
+        notifications.commentAdded(account, id, saved.id.toLong(), saved.parentId?.toLong())
+        return saved
     }
 
     @Transactional
