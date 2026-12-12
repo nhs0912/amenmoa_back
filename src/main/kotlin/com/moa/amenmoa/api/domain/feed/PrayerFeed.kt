@@ -15,6 +15,7 @@ import java.util.Locale
 import java.util.UUID
 
 internal data class FollowedPerson(val id: String, val nickname: String)
+internal data class GroupMember(val id: String, val nickname: String?, val name: String?, val owner: Boolean, val mine: Boolean)
 internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true)
 internal data class FeedMember(
     val id: String,
@@ -103,8 +104,19 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
 
     @Transactional
     fun delete(account: Long, id: Long) {
-        topics.requireOwner(account, id)
-        jdbc.update("DELETE FROM prayer_feed_topics WHERE id = ?", id)
+        val removed = jdbc.update(
+            """
+            DELETE t FROM prayer_feed_topics t LEFT JOIN prayer_groups g ON g.id = t.group_id
+            WHERE t.id = ? AND (t.author_id = ? OR (t.visibility = 'GROUP' AND (
+                g.owner_id = ? OR EXISTS (
+                    SELECT 1 FROM accounts a JOIN prayer_group_members m ON m.account_id = a.id
+                    WHERE a.id = ? AND a.role = 'ADMIN' AND m.group_id = g.id
+                )
+            )))
+            """.trimIndent(),
+            id, account, account, account,
+        )
+        if (removed == 0) throw FeedFailure(HttpStatus.NOT_FOUND, "삭제할 수 있는 기도제목이 없어요.")
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -276,6 +288,34 @@ internal class PrayerFeed(private val jdbc: JdbcTemplate, private val topics: Pr
         """.trimIndent(),
         groupMapper, account,
     )
+
+    fun groupMembers(account: Long, group: Long): List<GroupMember> = jdbc.query(
+        """
+        SELECT a.id, a.nickname, a.name, a.id = g.owner_id AS owner, a.id = viewer.account_id AS mine
+        FROM prayer_groups g
+        JOIN prayer_group_members viewer ON viewer.group_id = g.id AND viewer.account_id = ?
+        JOIN prayer_group_members m ON m.group_id = g.id
+        JOIN accounts a ON a.id = m.account_id
+        WHERE g.id = ? ORDER BY owner DESC, a.nickname, a.id
+        """.trimIndent(),
+        { row, _ ->
+            GroupMember(row.getString("id"), row.getString("nickname"), row.getString("name"),
+                row.getBoolean("owner"), row.getBoolean("mine"))
+        },
+        account, group,
+    ).ifEmpty { throw FeedFailure(HttpStatus.NOT_FOUND, "가입한 모임을 찾을 수 없어요.") }
+
+    @Transactional
+    fun transferGroup(account: Long, group: Long, successor: Long) {
+        if (account == successor) invalid("다른 모임 멤버를 선택해 주세요.")
+        val owned = jdbc.query(
+            "SELECT id FROM prayer_groups WHERE id = ? AND owner_id = ? FOR UPDATE",
+            { row, _ -> row.getLong("id") }, group, account,
+        ).isNotEmpty()
+        if (!owned) throw FeedFailure(HttpStatus.FORBIDDEN, "모임장만 권한을 넘길 수 있어요.")
+        if (!isGroupMember(successor, group, lock = true)) invalid("가입한 모임 멤버만 모임장이 될 수 있어요.")
+        jdbc.update("UPDATE prayer_groups SET owner_id = ?, request_id = UUID() WHERE id = ?", successor, group)
+    }
 
     @Transactional
     fun createGroup(account: Long, request: NewGroup): FeedGroup {

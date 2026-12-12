@@ -247,6 +247,15 @@ internal class PrayerFeedController(
     @GetMapping("/groups")
     fun groups(@AuthenticationPrincipal jwt: Jwt) = feed.groups(account(jwt))
 
+    @GetMapping("/groups/{id}/members")
+    fun groupMembers(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.groupMembers(account(jwt), id)
+
+    @PutMapping("/groups/{id}/owner/{memberId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun transferGroup(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable memberId: Long) =
+        feed.transferGroup(account(jwt), id, memberId)
+
     @GetMapping("/groups/{id}/topics")
     fun groupTopics(
         @AuthenticationPrincipal jwt: Jwt,
