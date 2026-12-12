@@ -127,7 +127,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             ORDER BY h.account_id DESC LIMIT ?
             """.trimIndent(),
             { row, index -> participantMapper.mapRow(row, index)!!.copy(
-                mine = row.getBoolean("mine"),
+                mine = row.getBoolean("mine"), followed = row.getBoolean("followed"),
             ) },
             account, account, *target.toTypedArray(), before ?: Long.MAX_VALUE, term, term, term, pageSize + 1,
         )
