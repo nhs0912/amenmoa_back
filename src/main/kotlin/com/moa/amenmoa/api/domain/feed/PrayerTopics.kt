@@ -128,7 +128,6 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             """.trimIndent(),
             { row, index -> participantMapper.mapRow(row, index)!!.copy(
                 mine = row.getBoolean("mine"),
-                canDelete = row.getBoolean("can_delete"), followed = row.getBoolean("followed"),
             ) },
             account, account, *target.toTypedArray(), before ?: Long.MAX_VALUE, term, term, term, pageSize + 1,
         )
@@ -308,6 +307,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 authorName = row.getString("name"),
                 authorAvatarVersion = row.getString("avatar_version"),
                 authorFollowed = row.getBoolean("author_followed"),
+                canDelete = row.getBoolean("can_delete"),
                 mine = row.getBoolean("mine"),
                 title = row.getString("title"),
                 body = row.getString("body"),
