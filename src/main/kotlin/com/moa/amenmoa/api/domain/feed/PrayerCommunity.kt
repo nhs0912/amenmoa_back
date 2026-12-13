@@ -279,7 +279,7 @@ internal class PrayerCommunity(
 
     @Transactional(readOnly = true)
     fun liveParticipants(viewer: Long, room: Long): LiveRoomParticipants {
-        val details = roomById(viewer, room)
+        val details = roomDetails(viewer, room)
         if (details.activeCount == 0) return LiveRoomParticipants(0, emptyList())
         val people = jdbc.query(
             """
