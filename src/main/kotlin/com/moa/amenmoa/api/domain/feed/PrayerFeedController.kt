@@ -61,6 +61,10 @@ internal class PrayerFeedController(
     @GetMapping("/notifications/unread")
     fun unreadNotifications(@AuthenticationPrincipal jwt: Jwt) = notifications.count(account(jwt))
 
+    @GetMapping("/notifications/{id}")
+    fun notification(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        notifications.notification(account(jwt), id)
+
     @PutMapping("/notifications/{id}/read")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun readNotification(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =

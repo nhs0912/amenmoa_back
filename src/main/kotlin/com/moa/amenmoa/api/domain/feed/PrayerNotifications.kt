@@ -11,6 +11,8 @@ import java.util.UUID
 
 internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_HEART }
 
+internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
+
 internal data class NotificationPreferences(
     val groupInvite: Boolean,
     val comments: Boolean,
@@ -21,6 +23,7 @@ internal data class NotificationPreferences(
     val sharePrayerStart: Boolean? = null,
     val notificationPreviews: Boolean? = null,
     val pushPreviews: Boolean? = null,
+    val pushPreviewMode: PushPreviewMode? = null,
     val heartAlerts: Boolean? = null,
     val timerStartAlerts: Boolean? = null,
 )
@@ -45,7 +48,7 @@ internal class PrayerNotifications(
     private val jdbc: JdbcTemplate,
     private val transactions: TransactionTemplate,
 ) {
-    fun list(account: Long, before: Long?): PrayerNotificationPage {
+    fun list(account: Long, before: Long?, id: Long? = null): PrayerNotificationPage {
         val rows = jdbc.query(
             """
             SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id, n.follower_id) AS destination,
@@ -57,7 +60,7 @@ internal class PrayerNotifications(
             $visibleTargets
             LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
             LEFT JOIN prayer_notification_preferences pref ON pref.account_id = n.account_id
-            WHERE n.account_id = ? AND n.id < ? AND ($visible)
+            WHERE n.account_id = ? AND n.id < ? AND (? IS NULL OR n.id = ?) AND ($visible)
             ORDER BY n.id DESC LIMIT ?
             """.trimIndent(),
             { row, _ ->
@@ -68,11 +71,15 @@ internal class PrayerNotifications(
                     row.getBoolean("is_read"), row.getBoolean("preview_enabled"),
                     row.getString("preview_text"), row.getString("comment_id"),
                 )
-            }, account, before ?: Long.MAX_VALUE, pageSize + 1,
+            }, account, before ?: Long.MAX_VALUE, id, id, pageSize + 1,
         )
         val page = rows.take(pageSize)
         return PrayerNotificationPage(page, if (rows.size > pageSize) page.last().id else null)
     }
+
+    fun notification(account: Long, id: Long): PrayerNotification =
+        list(account, null, id).items.firstOrNull()
+            ?: throw FeedFailure(HttpStatus.NOT_FOUND, "알림을 찾을 수 없어요.")
 
     fun count(account: Long): NotificationCount = NotificationCount(jdbc.queryForObject(
         """
@@ -111,8 +118,8 @@ internal class PrayerNotifications(
 
     fun preferences(account: Long): NotificationPreferences = jdbc.query(
         """
-        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts
-        FROM prayer_notification_preferences WHERE account_id = ?
+        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts, $previewMode AS effective_preview_mode
+        FROM prayer_notification_preferences p WHERE account_id = ?
         """.trimIndent(),
         { row, _ -> NotificationPreferences(
             groupInvite = row.getBoolean("group_invite"),
@@ -124,20 +131,23 @@ internal class PrayerNotifications(
             sharePrayerStart = row.getBoolean("share_prayer_start"),
             notificationPreviews = row.getBoolean("notification_previews"),
             pushPreviews = row.getBoolean("push_previews"),
+            pushPreviewMode = PushPreviewMode.valueOf(row.getString("effective_preview_mode")),
             heartAlerts = row.getBoolean("heart_alerts"),
             timerStartAlerts = row.getBoolean("timer_start_alerts"),
         ) }, account,
     ).firstOrNull() ?: NotificationPreferences(
         groupInvite = true, comments = true, roomStart = true,
-        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true, pushPreviews = true, heartAlerts = true, timerStartAlerts = true,
+        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true, pushPreviews = true, pushPreviewMode = PushPreviewMode.FULL, heartAlerts = true, timerStartAlerts = true,
     )
 
     fun savePreferences(account: Long, preferences: NotificationPreferences): NotificationPreferences {
+        val enabled = preferences.pushPreviewMode?.let { it != PushPreviewMode.HIDDEN } ?: preferences.pushPreviews
+        val mode = preferences.pushPreviewMode?.name
         jdbc.update(
             """
             INSERT INTO prayer_notification_preferences
-                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts)
-            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE))
+                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts, push_preview_mode)
+            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), ?)
             AS incoming ON DUPLICATE KEY UPDATE
                 group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start,
                 mentions = COALESCE(?, prayer_notification_preferences.mentions),
@@ -147,12 +157,13 @@ internal class PrayerNotifications(
                 notification_previews = COALESCE(?, prayer_notification_preferences.notification_previews),
                 push_previews = COALESCE(?, prayer_notification_preferences.push_previews),
                 heart_alerts = COALESCE(?, prayer_notification_preferences.heart_alerts),
-                timer_start_alerts = COALESCE(?, prayer_notification_preferences.timer_start_alerts)
+                timer_start_alerts = COALESCE(?, prayer_notification_preferences.timer_start_alerts),
+                push_preview_mode = COALESCE(?, prayer_notification_preferences.push_preview_mode)
             """.trimIndent(), account, preferences.groupInvite, preferences.comments, preferences.roomStart,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews, preferences.pushPreviews, preferences.heartAlerts, preferences.timerStartAlerts,
+            preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews, preferences.pushPreviews, preferences.heartAlerts, preferences.timerStartAlerts,
+            preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode,
         )
         return preferences(account)
     }
@@ -333,6 +344,12 @@ internal class PrayerNotifications(
 
     companion object {
         private const val pageSize = 25
+        const val previewMode = """
+            CASE WHEN NOT COALESCE(p.push_previews, TRUE) THEN 'HIDDEN'
+                WHEN p.push_preview_mode = 'TITLE' THEN 'TITLE'
+                ELSE 'FULL'
+            END
+        """
         const val pushEnabled = """
             CASE n.kind
                 WHEN 'GROUP_INVITE' THEN COALESCE(p.group_invite, TRUE)

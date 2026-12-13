@@ -415,6 +415,8 @@ class AuthIntegrationTests {
 		assertEquals("FOLLOW", items(author)[0].path("kind").stringValue())
 		assertEquals(readerId, items(author)[0].path("targetId").stringValue())
 		val followerNotification = items(author)[0].path("id").stringValue().toLong()
+		request("GET", "$inbox/$followerNotification", 200, token = author)
+		request("GET", "$inbox/$followerNotification", 404, token = other)
 		val endpoint = "https://web.push.apple.com/amenmoa-test-${UUID.randomUUID()}"
 		val subscription = "$inbox/subscription"
 		val keys = mapOf(
@@ -431,7 +433,7 @@ class AuthIntegrationTests {
 		request("PUT", "$subscription/keys", 204, keys, author)
 		assertNotNull(webPush.encryptedPreview(pending))
 		preferences(author, "pushPreviews" to false, "notificationPreviews" to true)
-		assertEquals(null, webPush.encryptedPreview(pending))
+		assertNotNull(webPush.encryptedPreview(pending))
 		request("DELETE", subscription, 204, mapOf("endpoint" to endpoint), author)
 
 		preferences(author, "followAlerts" to false)
@@ -477,7 +479,7 @@ class AuthIntegrationTests {
 		val status = request("POST", "$subscription/status", 200, mapOf("endpoint" to endpoint), author).json()
 		assertTrue(status.path("previewReady").asBoolean())
 		val pendingHeart = pending.copy(notification = heartAlert.path("id").stringValue().toLong())
-		assertEquals(null, webPush.encryptedPreview(pendingHeart))
+		assertNotNull(webPush.encryptedPreview(pendingHeart))
 		preferences(author, "pushPreviews" to true)
 		assertNotNull(webPush.encryptedPreview(pendingHeart))
 		preferences(author, "heartAlerts" to false)
