@@ -24,7 +24,7 @@ import java.util.HexFormat
 
 internal data class PushRegistration(val endpoint: String, val p256dh: String? = null, val auth: String? = null)
 internal data class PushKeyResponse(val publicKey: String)
-internal data class PushSubscriptionStatus(val registered: Boolean)
+internal data class PushSubscriptionStatus(val registered: Boolean, val previewReady: Boolean)
 
 @Service
 internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val json: JsonMapper) {
@@ -76,10 +76,14 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     fun subscriptionStatus(account: Long, endpoint: String): PushSubscriptionStatus {
         requireEndpoint(endpoint)
-        return PushSubscriptionStatus(jdbc.queryForObject(
-            "SELECT EXISTS(SELECT 1 FROM web_push_subscriptions WHERE endpoint_hash = ? AND account_id = ?)",
-            Boolean::class.java, digest(endpoint), account,
-        ) == true)
+        return jdbc.query(
+            """
+            SELECT p256dh IS NOT NULL AND auth_secret IS NOT NULL AS preview_ready
+            FROM web_push_subscriptions WHERE endpoint_hash = ? AND account_id = ?
+            """.trimIndent(),
+            { row, _ -> PushSubscriptionStatus(true, row.getBoolean("preview_ready")) },
+            digest(endpoint), account,
+        ).firstOrNull() ?: PushSubscriptionStatus(false, false)
     }
 
     fun unsubscribe(account: Long, endpoint: String) {
@@ -139,7 +143,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     internal fun encryptedPreview(pending: Pending): ByteArray? = jdbc.query(
         """
-        SELECT n.id, n.kind, s.p256dh, s.auth_secret, LEFT(c.body, 100) AS snippet,
+        SELECT n.id, n.kind, s.p256dh, s.auth_secret, LEFT(c.body, 100) AS snippet, heart_actor.nickname AS actor,
             LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname), 120) AS subject
         FROM prayer_notifications n
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
@@ -155,6 +159,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             val payload = json.writeValueAsBytes(mapOf(
                 "id" to row.getString("id"), "kind" to row.getString("kind"),
                 "subject" to row.getString("subject"), "snippet" to row.getString("snippet"),
+                "actor" to row.getString("actor"),
             ))
             WebPushEncryption.encrypt(payload, row.getString("p256dh"), row.getString("auth_secret"))
         }, pending.hash, pending.notification, pending.account,

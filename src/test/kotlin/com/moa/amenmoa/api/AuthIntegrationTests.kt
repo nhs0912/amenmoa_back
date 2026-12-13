@@ -456,6 +456,31 @@ class AuthIntegrationTests {
 		assertEquals("TOPIC_TIMER_START", items(author)[0].path("kind").stringValue())
 		assertEquals(topic, items(author)[0].path("targetId").stringValue())
 
+		val heart = mapOf("type" to "HEART")
+		val reaction = "$feed/$topic/reaction"
+		request("PUT", reaction, 200, heart, author)
+		repeat(2) { request("PUT", reaction, 200, heart, reader) }
+		request("DELETE", reaction, 200, token = reader)
+		request("PUT", reaction, 200, heart, reader)
+		assertEquals(3, items(author).size())
+		val heartAlert = items(author)[0]
+		assertEquals("TOPIC_HEART", heartAlert.path("kind").stringValue())
+		assertEquals(topic, heartAlert.path("targetId").stringValue())
+		assertEquals("@activity_reader", heartAlert.path("preview").stringValue())
+
+		request("PUT", subscription, 204, keys, author)
+		val status = request("POST", "$subscription/status", 200, mapOf("endpoint" to endpoint), author).json()
+		assertTrue(status.path("previewReady").asBoolean())
+		val pendingHeart = pending.copy(notification = heartAlert.path("id").stringValue().toLong())
+		assertEquals(null, webPush.encryptedPreview(pendingHeart))
+		preferences(author, "pushPreviews" to true)
+		assertNotNull(webPush.encryptedPreview(pendingHeart))
+		preferences(author, "heartAlerts" to false)
+		assertEquals(null, webPush.encryptedPreview(pendingHeart))
+		request("DELETE", subscription, 204, mapOf("endpoint" to endpoint), author)
+		request("PUT", reaction, 200, heart, other)
+		assertEquals(3, items(author).size())
+
 		val comment = request("POST", "$feed/$topic/comments", 201, mapOf(
 			"requestId" to UUID.randomUUID().toString(), "body" to "기도 댓글 미리보기",
 		), reader).json().path("id").stringValue()

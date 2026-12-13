@@ -42,13 +42,15 @@ internal class PrayerTopicInteractions(
                 { _, _ -> true }, code,
             ).isNotEmpty()
             if (!enabled) throw FeedFailure(HttpStatus.BAD_REQUEST, "사용할 수 없는 반응이에요.")
-            jdbc.update(
-                """
-                INSERT INTO prayer_topic_reactions (topic_id, account_id, reaction_code) VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE reaction_code = ?
-                """.trimIndent(),
-                id, account, code, code,
+            val inserted = jdbc.update(
+                "INSERT IGNORE INTO prayer_topic_reactions (topic_id, account_id, reaction_code) VALUES (?, ?, ?)",
+                id, account, code,
             )
+            val changed = inserted != 0 || jdbc.update(
+                "UPDATE prayer_topic_reactions SET reaction_code = ? WHERE topic_id = ? AND account_id = ? AND reaction_code <> ?",
+                code, id, account, code,
+            ) != 0
+            if (changed && code == "HEART") notifications.topicHeartAdded(account, id)
         }
         return topics.byId(account, id)
     }
