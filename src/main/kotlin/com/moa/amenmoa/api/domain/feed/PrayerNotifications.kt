@@ -20,6 +20,7 @@ internal data class NotificationPreferences(
     val followAlerts: Boolean? = null,
     val sharePrayerStart: Boolean? = null,
     val notificationPreviews: Boolean? = null,
+    val pushPreviews: Boolean? = null,
 )
 
 internal data class PrayerNotification(
@@ -108,7 +109,7 @@ internal class PrayerNotifications(
 
     fun preferences(account: Long): NotificationPreferences = jdbc.query(
         """
-        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews
+        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews
         FROM prayer_notification_preferences WHERE account_id = ?
         """.trimIndent(),
         { row, _ -> NotificationPreferences(
@@ -120,30 +121,32 @@ internal class PrayerNotifications(
             followAlerts = row.getBoolean("follow_alerts"),
             sharePrayerStart = row.getBoolean("share_prayer_start"),
             notificationPreviews = row.getBoolean("notification_previews"),
+            pushPreviews = row.getBoolean("push_previews"),
         ) }, account,
     ).firstOrNull() ?: NotificationPreferences(
         groupInvite = true, comments = false, roomStart = false,
-        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true,
+        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true, pushPreviews = false,
     )
 
     fun savePreferences(account: Long, preferences: NotificationPreferences): NotificationPreferences {
         jdbc.update(
             """
             INSERT INTO prayer_notification_preferences
-                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews)
-            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE))
+                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews)
+            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, FALSE))
             AS incoming ON DUPLICATE KEY UPDATE
                 group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start,
                 mentions = COALESCE(?, prayer_notification_preferences.mentions),
                 mention_digest = COALESCE(?, prayer_notification_preferences.mention_digest),
                 follow_alerts = COALESCE(?, prayer_notification_preferences.follow_alerts),
                 share_prayer_start = COALESCE(?, prayer_notification_preferences.share_prayer_start),
-                notification_previews = COALESCE(?, prayer_notification_preferences.notification_previews)
+                notification_previews = COALESCE(?, prayer_notification_preferences.notification_previews),
+                push_previews = COALESCE(?, prayer_notification_preferences.push_previews)
             """.trimIndent(), account, preferences.groupInvite, preferences.comments, preferences.roomStart,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews,
+            preferences.notificationPreviews, preferences.pushPreviews,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews,
+            preferences.notificationPreviews, preferences.pushPreviews,
         )
         return preferences(account)
     }

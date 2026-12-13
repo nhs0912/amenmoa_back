@@ -6,7 +6,6 @@ import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import tools.jackson.databind.json.JsonMapper
-import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -23,7 +22,7 @@ import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
 
-internal data class PushRegistration(val endpoint: String)
+internal data class PushRegistration(val endpoint: String, val p256dh: String? = null, val auth: String? = null)
 internal data class PushKeyResponse(val publicKey: String)
 internal data class PushSubscriptionStatus(val registered: Boolean)
 
@@ -38,16 +37,41 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     fun publicKey(): String = keys.first
 
-    fun subscribe(account: Long, endpoint: String) {
-        requireEndpoint(endpoint)
+    fun subscribe(account: Long, registration: PushRegistration) {
+        requireEndpoint(registration.endpoint)
+        validateKeys(registration)
         jdbc.update(
             """
-            INSERT INTO web_push_subscriptions (endpoint_hash, endpoint, account_id, delivered_through, retry_after)
-            VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6)) AS subscription
-            ON DUPLICATE KEY UPDATE account_id = subscription.account_id
+            INSERT INTO web_push_subscriptions
+                (endpoint_hash, endpoint, account_id, delivered_through, retry_after, p256dh, auth_secret)
+            VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?) AS subscription
+            ON DUPLICATE KEY UPDATE
+                p256dh = IF(web_push_subscriptions.account_id = subscription.account_id,
+                    COALESCE(subscription.p256dh, web_push_subscriptions.p256dh), subscription.p256dh),
+                auth_secret = IF(web_push_subscriptions.account_id = subscription.account_id,
+                    COALESCE(subscription.auth_secret, web_push_subscriptions.auth_secret), subscription.auth_secret),
+                account_id = subscription.account_id
             """.trimIndent(),
-            digest(endpoint), endpoint, account,
+            digest(registration.endpoint), registration.endpoint, account, registration.p256dh, registration.auth,
         )
+    }
+
+    fun updateKeys(account: Long, registration: PushRegistration) {
+        requireEndpoint(registration.endpoint)
+        validateKeys(registration)
+        if (registration.p256dh == null) return
+        jdbc.update(
+            "UPDATE web_push_subscriptions SET p256dh = ?, auth_secret = ? WHERE endpoint_hash = ? AND account_id = ?",
+            registration.p256dh, registration.auth, digest(registration.endpoint), account,
+        )
+    }
+
+    private fun validateKeys(registration: PushRegistration) {
+        val (p256dh, auth) = registration.p256dh to registration.auth
+        if (p256dh == null && auth == null) return
+        if (p256dh == null || auth == null || p256dh.length > 88 || auth.length > 24 ||
+            runCatching { WebPushEncryption.validate(p256dh, auth) }.isFailure
+        ) throw FeedFailure(HttpStatus.BAD_REQUEST, "알림 암호화 키를 확인할 수 없어요.")
     }
 
     fun subscriptionStatus(account: Long, endpoint: String): PushSubscriptionStatus {
@@ -94,7 +118,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
                 ) != 1
             ) continue
             val status = try {
-                deliver(requireEndpoint(pending.endpoint))
+                deliver(requireEndpoint(pending.endpoint), encryptedPreview(pending))
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
@@ -113,7 +137,30 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         }
     }
 
-    private fun deliver(url: URI): Int {
+    internal fun encryptedPreview(pending: Pending): ByteArray? = jdbc.query(
+        """
+        SELECT n.id, n.kind, s.p256dh, s.auth_secret, LEFT(c.body, 100) AS snippet,
+            LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname), 120) AS subject
+        FROM prayer_notifications n
+        JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
+        JOIN accounts a ON a.id = n.account_id AND a.withdrawal_requested_at IS NULL
+        JOIN prayer_notification_preferences p ON p.account_id = n.account_id AND p.push_previews = TRUE
+        LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
+        ${PrayerNotifications.visibleTargets}
+        WHERE n.id = ? AND n.account_id = ? AND n.read_at IS NULL
+          AND s.p256dh IS NOT NULL AND s.auth_secret IS NOT NULL
+          AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})
+        """.trimIndent(),
+        { row, _ ->
+            val payload = json.writeValueAsBytes(mapOf(
+                "id" to row.getString("id"), "kind" to row.getString("kind"),
+                "subject" to row.getString("subject"), "snippet" to row.getString("snippet"),
+            ))
+            WebPushEncryption.encrypt(payload, row.getString("p256dh"), row.getString("auth_secret"))
+        }, pending.hash, pending.notification, pending.account,
+    ).firstOrNull()
+
+    private fun deliver(url: URI, encrypted: ByteArray?): Int {
         val audience = "https://${url.host}"
         val (public, secret) = keys
         val header = encoder.encodeToString("""{"typ":"JWT","alg":"ES256"}""".toByteArray())
@@ -130,8 +177,14 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         val request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(5))
             .header("TTL", "3600")
             .header("Authorization", "vapid t=$token, k=$public")
-            .POST(HttpRequest.BodyPublishers.noBody()).build()
-        return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+        if (encrypted != null) {
+            request.header("Content-Encoding", "aes128gcm")
+                .header("Content-Type", "application/octet-stream")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(encrypted))
+        } else {
+            request.POST(HttpRequest.BodyPublishers.noBody())
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode()
     }
 
     private val keys: Pair<String, String> by lazy {
@@ -142,18 +195,11 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             val generator = KeyPairGenerator.getInstance("EC")
             generator.initialize(ECGenParameterSpec("secp256r1"))
             val key = generator.generateKeyPair()
-            val point = (key.public as ECPublicKey).w
-            val public = encoder.encodeToString(byteArrayOf(4) + coordinate(point.affineX) + coordinate(point.affineY))
+            val public = encoder.encodeToString(WebPushEncryption.pointBytes(key.public as ECPublicKey))
             jdbc.update("INSERT IGNORE INTO web_push_key (id, public_key, private_key) VALUES (1, ?, ?)",
                 public, encoder.encodeToString(key.private.encoded))
             checkNotNull(load())
         }
-    }
-
-    private fun coordinate(value: BigInteger): ByteArray {
-        val bytes = value.toByteArray()
-        val size = minOf(bytes.size, 32)
-        return ByteArray(32).also { bytes.copyInto(it, 32 - size, bytes.size - size) }
     }
 
     private fun digest(endpoint: String): String =
@@ -170,5 +216,5 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         return url
     }
 
-    private data class Pending(val notification: Long, val hash: String, val endpoint: String, val account: Long)
+    internal data class Pending(val notification: Long, val hash: String, val endpoint: String, val account: Long)
 }

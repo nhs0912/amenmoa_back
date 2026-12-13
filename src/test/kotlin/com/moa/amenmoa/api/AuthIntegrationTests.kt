@@ -1,5 +1,6 @@
 package com.moa.amenmoa.api
 
+import com.moa.amenmoa.api.domain.feed.NotificationWebPush
 import com.moa.amenmoa.api.domain.feed.PrayerMentions
 import com.moa.amenmoa.api.domain.feed.PrayerNotifications
 
@@ -11,6 +12,8 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.crypto.password.PasswordEncoder
 import java.util.UUID
+import java.security.MessageDigest
+import java.util.HexFormat
 import org.springframework.test.context.ActiveProfiles
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.junit.jupiter.Container
@@ -56,6 +59,9 @@ class AuthIntegrationTests {
 
 	@Autowired
 	private lateinit var notifications: PrayerNotifications
+
+	@Autowired
+	private lateinit var webPush: NotificationWebPush
 
 	@Autowired
 	private lateinit var mentions: PrayerMentions
@@ -408,6 +414,26 @@ class AuthIntegrationTests {
 		assertEquals(1, items(author).size())
 		assertEquals("FOLLOW", items(author)[0].path("kind").stringValue())
 		assertEquals(readerId, items(author)[0].path("targetId").stringValue())
+		val followerNotification = items(author)[0].path("id").stringValue().toLong()
+		val endpoint = "https://web.push.apple.com/amenmoa-test-${UUID.randomUUID()}"
+		val subscription = "$inbox/subscription"
+		val keys = mapOf(
+			"endpoint" to endpoint,
+			"p256dh" to "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+			"auth" to "BTBZMqHH6r4Tts7J_aSIgg",
+		)
+		val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(endpoint.toByteArray()))
+		val pending = NotificationWebPush.Pending(followerNotification, hash, endpoint, authorId.toLong())
+		request("PUT", subscription, 204, mapOf("endpoint" to endpoint), author)
+		preferences(author, "notificationPreviews" to false, "pushPreviews" to true)
+		request("PUT", "$subscription/keys", 204, keys, reader)
+		assertEquals(null, webPush.encryptedPreview(pending))
+		request("PUT", "$subscription/keys", 204, keys, author)
+		assertNotNull(webPush.encryptedPreview(pending))
+		preferences(author, "pushPreviews" to false, "notificationPreviews" to true)
+		assertEquals(null, webPush.encryptedPreview(pending))
+		request("DELETE", subscription, 204, mapOf("endpoint" to endpoint), author)
+
 		preferences(author, "followAlerts" to false)
 		request("PUT", "$feed/members/$authorId/follow", 200, token = other)
 		assertEquals(1, items(author).size())
