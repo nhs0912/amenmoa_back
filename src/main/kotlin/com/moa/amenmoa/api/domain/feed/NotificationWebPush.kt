@@ -105,6 +105,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             ${PrayerNotifications.visibleTargets}
             WHERE d.retry_after <= UTC_TIMESTAMP(6) AND d.expires_at > UTC_TIMESTAMP(6)
               AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})
+          AND (n.kind <> 'ROOM_INVITE' OR ${PrayerCommunity.roomOpen})
             ORDER BY d.retry_after, d.notification_id LIMIT 25
             """.trimIndent(),
             { row, _ ->
@@ -155,7 +156,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     internal fun deliveryContent(pending: Pending): DeliveryContent? = jdbc.query(
         """
-        SELECT n.id, n.kind, ${PrayerNotifications.previewMode} AS preview_mode, s.p256dh, s.auth_secret, COALESCE(CAST(goal_event.goal_minutes AS CHAR), LEFT(c.body, 180)) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname) AS actor,
+        SELECT n.id, n.kind, ${PrayerNotifications.previewMode} AS preview_mode, s.p256dh, s.auth_secret, COALESCE(CAST(goal_event.goal_minutes AS CHAR), LEFT(c.body, 180)) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname, room_inviter.nickname) AS actor,
             LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname), 120) AS subject
         FROM prayer_notifications n
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id

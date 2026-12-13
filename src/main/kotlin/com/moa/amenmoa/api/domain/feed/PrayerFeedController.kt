@@ -398,6 +398,14 @@ internal class PrayerFeedController(
     fun roomDetails(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         community.roomDetails(account(jwt), id)
 
+    @GetMapping("/rooms/{id}/participants")
+    fun liveParticipants(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        community.liveParticipants(account(jwt), id)
+
+    @PostMapping("/rooms/{id}/live-invites")
+    fun inviteToLiveRoom(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: LiveRoomInviteRequest) =
+        community.inviteToLiveRoom(account(jwt), id, request)
+
     @PostMapping("/rooms")
     @ResponseStatus(HttpStatus.CREATED)
     fun createRoom(@AuthenticationPrincipal jwt: Jwt, @RequestBody room: NewPrayerRoom) =

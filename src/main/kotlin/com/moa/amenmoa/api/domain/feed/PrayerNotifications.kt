@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_HEART, PRAYER_GOAL }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_HEART, PRAYER_GOAL }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -26,6 +26,7 @@ internal data class NotificationPreferences(
     val pushPreviewMode: PushPreviewMode? = null,
     val heartAlerts: Boolean? = null,
     val timerStartAlerts: Boolean? = null,
+    val roomInvite: Boolean? = null,
 )
 
 internal data class PrayerNotification(
@@ -55,7 +56,7 @@ internal class PrayerNotifications(
                 COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname) AS target_title,
                 n.created_at, n.read_at IS NOT NULL AS is_read, n.comment_id,
                 COALESCE(pref.notification_previews, TRUE) AS preview_enabled,
-                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CAST(goal_event.goal_minutes AS CHAR), CONCAT('@', COALESCE(heart_actor.nickname, timer_actor.nickname)), LEFT(c.body, 180)) END AS preview_text
+                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CAST(goal_event.goal_minutes AS CHAR), CONCAT('@', COALESCE(heart_actor.nickname, timer_actor.nickname, room_inviter.nickname)), LEFT(c.body, 180)) END AS preview_text
             FROM prayer_notifications n
             $visibleTargets
             LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
@@ -118,13 +119,14 @@ internal class PrayerNotifications(
 
     fun preferences(account: Long): NotificationPreferences = jdbc.query(
         """
-        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts, $previewMode AS effective_preview_mode
+        SELECT group_invite, comments, room_start, room_invite, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts, $previewMode AS effective_preview_mode
         FROM prayer_notification_preferences p WHERE account_id = ?
         """.trimIndent(),
         { row, _ -> NotificationPreferences(
             groupInvite = row.getBoolean("group_invite"),
             comments = row.getBoolean("comments"),
             roomStart = row.getBoolean("room_start"),
+            roomInvite = row.getBoolean("room_invite"),
             mentions = row.getBoolean("mentions"),
             mentionDigest = row.getBoolean("mention_digest"),
             followAlerts = row.getBoolean("follow_alerts"),
@@ -136,7 +138,7 @@ internal class PrayerNotifications(
             timerStartAlerts = row.getBoolean("timer_start_alerts"),
         ) }, account,
     ).firstOrNull() ?: NotificationPreferences(
-        groupInvite = true, comments = true, roomStart = true,
+        groupInvite = true, comments = true, roomStart = true, roomInvite = true,
         mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true, pushPreviews = true, pushPreviewMode = PushPreviewMode.FULL, heartAlerts = true, timerStartAlerts = true,
     )
 
@@ -146,8 +148,8 @@ internal class PrayerNotifications(
         jdbc.update(
             """
             INSERT INTO prayer_notification_preferences
-                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts, push_preview_mode)
-            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), ?)
+                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts, push_preview_mode, room_invite)
+            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), ?, COALESCE(?, TRUE))
             AS incoming ON DUPLICATE KEY UPDATE
                 group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start,
                 mentions = COALESCE(?, prayer_notification_preferences.mentions),
@@ -158,12 +160,13 @@ internal class PrayerNotifications(
                 push_previews = COALESCE(?, prayer_notification_preferences.push_previews),
                 heart_alerts = COALESCE(?, prayer_notification_preferences.heart_alerts),
                 timer_start_alerts = COALESCE(?, prayer_notification_preferences.timer_start_alerts),
-                push_preview_mode = COALESCE(?, prayer_notification_preferences.push_preview_mode)
+                push_preview_mode = COALESCE(?, prayer_notification_preferences.push_preview_mode),
+                room_invite = COALESCE(?, prayer_notification_preferences.room_invite)
             """.trimIndent(), account, preferences.groupInvite, preferences.comments, preferences.roomStart,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode,
+            preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode, preferences.roomInvite,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode,
+            preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode, preferences.roomInvite,
         )
         return preferences(account)
     }
@@ -330,6 +333,17 @@ internal class PrayerNotifications(
         }
     }
 
+    fun liveRoomInvite(sender: Long, recipient: Long, room: Long): Boolean {
+        val inserted = jdbc.update(
+            """
+            INSERT IGNORE INTO prayer_notifications (account_id, kind, target_id, room_id, room_inviter_id)
+            VALUES (?, 'ROOM_INVITE', ?, ?, ?)
+            """.trimIndent(), recipient, room, room, sender,
+        ) != 0
+        if (inserted) queueDelivery(recipient, NotificationKind.ROOM_INVITE, room)
+        return inserted
+    }
+
     fun goalAchieved(account: Long, event: Long) {
         val recipients = jdbc.query(
             """
@@ -372,6 +386,7 @@ internal class PrayerNotifications(
             CASE n.kind
                 WHEN 'GROUP_INVITE' THEN COALESCE(p.group_invite, TRUE)
                 WHEN 'ROOM_START' THEN COALESCE(p.room_start, TRUE)
+                WHEN 'ROOM_INVITE' THEN COALESCE(p.room_invite, TRUE)
                 WHEN 'MENTION' THEN COALESCE(p.mentions, TRUE)
                 WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
                 WHEN 'FOLLOW' THEN COALESCE(p.follow_alerts, TRUE)
@@ -387,6 +402,7 @@ internal class PrayerNotifications(
             LEFT JOIN prayer_feed_topics t ON t.id = n.topic_id
             LEFT JOIN prayer_groups g ON g.id = n.group_id
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
+            LEFT JOIN accounts room_inviter ON room_inviter.id = n.room_inviter_id AND room_inviter.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_mention_digests dg ON dg.id = n.digest_id
             LEFT JOIN accounts follower ON follower.id = n.follower_id AND follower.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_timer_starts started_event ON started_event.id = n.timer_start_id AND started_event.actor_shared

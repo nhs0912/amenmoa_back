@@ -336,6 +336,52 @@ class AuthIntegrationTests {
 	}
 
 	@Test
+	fun liveRoomRosterAndInvitesRespectCurrentMembershipAndRoomPrivacy() {
+		fun member(name: String): Pair<String, String> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "live-prayer-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to name))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			return token to request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue()
+		}
+		val (host, hostId) = member("live-room-host")
+		val (guest, guestId) = member("live-room-guest")
+		val (friend, friendId) = member("live-room-friend")
+		val base = "/prayer-feed"
+		val id = request("POST", "$base/rooms", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "라이브 기도", "guestIds" to listOf(guestId),
+		), host).json().path("id").stringValue()
+		val room = "$base/rooms/$id"
+		val recipient = mapOf("accountIds" to listOf(friendId))
+		val preferencePath = "$base/notifications/preferences"
+		assertTrue(request("GET", preferencePath, 200, token = friend).json().path("roomInvite").asBoolean())
+		val saved = request("PUT", preferencePath, 200, mapOf(
+			"groupInvite" to true, "comments" to true, "roomStart" to true, "roomInvite" to false,
+		), friend).json()
+		assertFalse(saved.path("roomInvite").asBoolean())
+		assertTrue(saved.path("roomStart").asBoolean())
+		request("PUT", "$base/members/$friendId/follow", 200, token = host)
+		request("GET", "$room/participants", 404, token = friend)
+		request("POST", "$room/live-invites", 403, recipient, host)
+		val heartbeats = List(2) { "$room/presence/${UUID.randomUUID()}" }
+		for (heartbeat in heartbeats) request("PUT", heartbeat, 204, token = host)
+		request("PUT", "$room/presence/${UUID.randomUUID()}", 204, token = guest)
+		val roster = request("GET", "$room/participants", 200, token = guest).json()
+		assertEquals(2, roster.path("activeCount").intValue())
+		assertEquals(2, roster.path("people").size())
+		assertTrue(roster.path("people").any { it.path("id").stringValue() == hostId })
+		request("POST", "$room/live-invites", 403, recipient, guest)
+		assertEquals(1, request("POST", "$room/live-invites", 200, recipient, host).json().path("invited").intValue())
+		assertEquals(0, request("POST", "$room/live-invites", 200, recipient, host).json().path("invited").intValue())
+		request("GET", room, 200, token = friend)
+		val invite = request("GET", "$base/notifications", 200, token = friend).json().path("items")
+			.single { it.path("kind").stringValue() == "ROOM_INVITE" }
+		assertEquals(id, invite.path("targetId").stringValue())
+		assertEquals("@live-room-host", invite.path("preview").stringValue())
+		for (heartbeat in heartbeats) request("DELETE", heartbeat, 204, token = host)
+		assertEquals(1, request("GET", "$room/participants", 200, token = guest).json().path("activeCount").intValue())
+	}
+
+	@Test
 	fun prayerMentionsRespectVisibilityAndDigestCountsPeopleOnce() {
 		fun user(nickname: String): Pair<String, Long> {
 			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "mention-test-password")

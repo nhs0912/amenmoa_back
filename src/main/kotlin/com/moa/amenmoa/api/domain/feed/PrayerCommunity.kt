@@ -34,7 +34,13 @@ internal data class PrayerRoom(
     val activeCount: Int,
     val open: Boolean,
     val mine: Boolean,
+    val restricted: Boolean,
 )
+
+internal data class LiveRoomMember(val id: String, val userName: String, val name: String?)
+internal data class LiveRoomParticipants(val activeCount: Int, val people: List<LiveRoomMember>)
+internal data class LiveRoomInviteRequest(val accountIds: List<String>)
+internal data class LiveRoomInviteResult(val invited: Int)
 
 internal data class RoomAudience(val guests: Map<String, String>, val groupIds: List<String>)
 
@@ -271,6 +277,55 @@ internal class PrayerCommunity(
         )
     }
 
+    @Transactional(readOnly = true)
+    fun liveParticipants(viewer: Long, room: Long): LiveRoomParticipants {
+        val details = roomById(viewer, room)
+        if (details.activeCount == 0) return LiveRoomParticipants(0, emptyList())
+        val people = jdbc.query(
+            """
+            SELECT DISTINCT a.id, a.nickname, a.name
+            FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+            JOIN prayer_rooms r ON r.id = p.room_id
+            WHERE r.id = ? AND $activePresence ORDER BY a.nickname, a.id LIMIT 100
+            """.trimIndent(), { row, _ -> LiveRoomMember(row.getString(1), row.getString(2), row.getString(3)) }, room,
+        )
+        return LiveRoomParticipants(details.activeCount, people)
+    }
+
+    @Transactional
+    fun inviteToLiveRoom(viewer: Long, room: Long, request: LiveRoomInviteRequest): LiveRoomInviteResult {
+        val invalidInvite = "초대할 팔로잉 계정을 확인해 주세요."
+        if (request.accountIds.size !in 1..50) invalid(invalidInvite)
+        val recipients = request.accountIds.map {
+            it.toLongOrNull()?.takeIf { id -> id > 0 && id != viewer } ?: invalid(invalidInvite)
+        }.distinct()
+        val restricted = jdbc.query(
+            """
+            SELECT r.restricted FROM prayer_rooms r
+            WHERE r.id = ? AND $roomOpen AND (NOT r.restricted OR r.owner_id = ?)
+              AND EXISTS (SELECT 1 FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                  WHERE p.room_id = r.id AND p.account_id = ? AND $activePresence)
+            FOR UPDATE
+            """.trimIndent(), { row, _ -> row.getBoolean(1) }, room, viewer, viewer,
+        ).firstOrNull() ?: throw FeedFailure(HttpStatus.FORBIDDEN, "현재 기도방에서 초대할 권한이 없어요.")
+        val invited = recipients.count { recipient ->
+            val available = jdbc.query(
+                """
+                SELECT a.id FROM prayer_follows f JOIN accounts a ON a.id = f.followed_id
+                WHERE f.follower_id = ? AND a.id = ? AND a.withdrawal_requested_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM prayer_room_presence p
+                      WHERE p.room_id = ? AND p.account_id = a.id AND p.expires_at > UTC_TIMESTAMP(6))
+                """.trimIndent(), { row, _ -> row.getLong(1) }, viewer, recipient, room,
+            ).isNotEmpty()
+            if (!available) return@count false
+            if (restricted) jdbc.update(
+                "INSERT IGNORE INTO prayer_room_guests (room_id, account_id) VALUES (?, ?)", room, recipient,
+            )
+            notifications.liveRoomInvite(viewer, recipient, room)
+        }
+        return LiveRoomInviteResult(invited)
+    }
+
     fun leaveRoom(viewer: Long, room: Long, session: UUID) {
         jdbc.update("DELETE FROM prayer_room_presence WHERE room_id = ? AND account_id = ? AND session_id = ?", room, viewer, session.toString())
     }
@@ -302,10 +357,16 @@ internal class PrayerCommunity(
             ((r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(6))
                 AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)))
         """
-        const val roomSelect = """
-            SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, $roomOpen AS room_open, r.owner_id = ? AS mine,
-                (SELECT COUNT(DISTINCT p.account_id) FROM prayer_room_presence p
-                 WHERE p.room_id = r.id AND p.expires_at > UTC_TIMESTAMP(6)) AS active_count
+        private val activePresence = """
+            p.expires_at > UTC_TIMESTAMP(6) AND a.withdrawal_requested_at IS NULL
+              AND ${roomAccessFor("p.account_id")}
+        """
+        private val roomSelect = """
+            SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, r.restricted,
+                $roomOpen AS room_open, r.owner_id = ? AS mine,
+                IF($roomOpen, (SELECT COUNT(DISTINCT p.account_id)
+                 FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                 WHERE p.room_id = r.id AND $activePresence), 0) AS active_count
             FROM prayer_rooms r
         """
         val roomMapper = RowMapper { row, _ ->
@@ -314,7 +375,7 @@ internal class PrayerCommunity(
                 row.getObject("goal_minutes", Int::class.javaObjectType),
                 row.getObject("starts_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
                 row.getObject("ends_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
-                row.getInt("active_count"), row.getBoolean("room_open"), row.getBoolean("mine"),
+                row.getInt("active_count"), row.getBoolean("room_open"), row.getBoolean("mine"), row.getBoolean("restricted"),
             )
         }
     }
