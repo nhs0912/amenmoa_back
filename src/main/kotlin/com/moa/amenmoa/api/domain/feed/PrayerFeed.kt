@@ -215,8 +215,10 @@ internal class PrayerFeed(
         if (inserted != 0) notifications.followerAdded(account, id)
     }
 
+    @Transactional
     fun unfollow(account: Long, followed: Long) {
         jdbc.update("DELETE FROM prayer_follows WHERE follower_id = ? AND followed_id = ?", account, followed)
+        jdbc.update("DELETE FROM prayer_goal_recipients WHERE account_id = ? AND recipient_id = ?", followed, account)
     }
 
     @Transactional

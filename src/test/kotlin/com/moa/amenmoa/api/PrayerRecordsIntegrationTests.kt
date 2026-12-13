@@ -25,6 +25,8 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -99,7 +101,68 @@ class PrayerRecordsIntegrationTests {
         )
     }
 
-    private fun accountToken(): String {
+    @Test
+    fun `milestone alerts require selected followers and shared calendars contain dates only`() {
+        val (ownerId, owner) = testAccount()
+        val (selectedId, selected) = testAccount()
+        val (_, unselected) = testAccount()
+        val (outsiderId, outsider) = testAccount()
+        val calendarPath = "/members/$ownerId/prayer-calendar"
+        val feedPath = "/v1/prayer-feed"
+        val today = LocalDate.now(ZoneOffset.UTC)
+        val todayRecord = PrayerRecord(
+            "goal-first", "Private prayer title", 60,
+            today.atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
+            "Private prayer note", "개인 기도",
+        )
+
+        request("PUT", 200, selected, "/members/$ownerId/follow", path = feedPath)
+        request("PUT", 200, unselected, "/members/$ownerId/follow", path = feedPath)
+        request("GET", 404, selected, calendarPath, path = feedPath)
+        request("PUT", 204, owner, "/activity/goal", mapOf("minutes" to 1, "offsetMinutes" to 0), feedPath)
+        request("POST", 204, owner, body = todayRecord)
+        assertTrue(json.readTree(request("GET", 200, selected, "/notifications", path = feedPath).body()).path("items").isEmpty)
+
+        val sharing = mapOf(
+            "recipients" to listOf(selectedId.toString(), outsiderId.toString()),
+            "shareCalendar" to true,
+            "goal" to mapOf("minutes" to 2, "offsetMinutes" to 0),
+        )
+        val saved = request("PUT", 200, owner, "/activity/sharing", sharing, feedPath)
+        assertEquals(1, json.readTree(saved.body()).path("recipients").size())
+
+        val secondRecord = todayRecord.copy(id = "goal-second")
+        request("POST", 204, owner, body = secondRecord)
+        request("POST", 204, owner, body = secondRecord)
+        request("POST", 204, owner, body = todayRecord.copy(
+            id = "goal-yesterday",
+            date = today.minusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
+        ))
+        val items = json.readTree(request("GET", 200, selected, "/notifications", path = feedPath).body()).path("items")
+        assertEquals(1, items.size())
+        assertEquals("PRAYER_GOAL", items[0].path("kind").stringValue())
+        assertEquals(ownerId.toString(), items[0].path("targetId").stringValue())
+        assertEquals("2", items[0].path("preview").stringValue())
+        assertTrue(json.readTree(request("GET", 200, unselected, "/notifications", path = feedPath).body()).path("items").isEmpty)
+        assertTrue(json.readTree(request("GET", 200, outsider, "/notifications", path = feedPath).body()).path("items").isEmpty)
+
+        val calendarResponse = request("GET", 200, selected, calendarPath, path = feedPath)
+        val calendar = json.readTree(calendarResponse.body())
+        assertEquals(2, calendar.path("currentStreak").intValue())
+        assertEquals(2, calendar.path("longestStreak").intValue())
+        assertEquals(today.minusDays(1).toString(), calendar.path("days")[0].stringValue())
+        assertTrue(!calendarResponse.body().contains("Private prayer"))
+        request("GET", 404, outsider, calendarPath, path = feedPath)
+        request("DELETE", 200, selected, "/members/$ownerId/follow", path = feedPath)
+        request("GET", 404, selected, calendarPath, path = feedPath)
+        request("PUT", 200, selected, "/members/$ownerId/follow", path = feedPath)
+        val settings = json.readTree(request("GET", 200, owner, "/activity/sharing", path = feedPath).body())
+        assertTrue(settings.path("recipients").isEmpty)
+    }
+
+    private fun accountToken(): String = testAccount().second
+
+    private fun testAccount(): Pair<Long, String> {
         val subject = UUID.randomUUID().toString()
         jdbc.update(
             """
@@ -107,13 +170,13 @@ class PrayerRecordsIntegrationTests {
             """.trimIndent(),
             subject,
         )
-        val account = jdbc.queryForObject("SELECT id FROM accounts WHERE supabase_user_id = ?", Long::class.java, subject)
+        val account = checkNotNull(jdbc.queryForObject("SELECT id FROM accounts WHERE supabase_user_id = ?", Long::class.java, subject))
         val now = Instant.now()
         val claims = JwtClaimsSet.builder()
             .issuer(auth.issuer).audience(listOf(auth.audience)).subject(account.toString())
             .issuedAt(now).expiresAt(now.plusSeconds(60)).build()
         val header = JwsHeader.with(MacAlgorithm.HS256).build()
-        return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).tokenValue
+        return account to jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).tokenValue
     }
 
     private fun request(
@@ -122,8 +185,9 @@ class PrayerRecordsIntegrationTests {
         token: String? = null,
         suffix: String = "",
         body: Any? = null,
+        path: String = PRAYER_RECORDS_PATH,
     ): HttpResponse<String> {
-        val builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$PRAYER_RECORDS_PATH$suffix"))
+        val builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$path$suffix"))
         if (token != null) builder.header("Authorization", "Bearer $token")
         val publisher = if (body == null) {
             HttpRequest.BodyPublishers.noBody()

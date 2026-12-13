@@ -57,6 +57,7 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
     fun add(account: Long, record: PrayerRecord) {
         val topicId = record.topicId
         val values = parameters(account, record, topicId)
+        val goal = activity.lockGoal(account)
         if (topicId != null) {
             try {
                 topics.requireVisible(account, topicId)
@@ -64,7 +65,6 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
                 throw ResponseStatusException(error.status, error.message)
             }
         }
-        val goal = activity.lockGoal(account)
         val exists = goal != null && jdbc.query(
             "SELECT 1 FROM prayer_records WHERE account_id = ? AND entry_id = ?",
             { _, _ -> true }, account, record.id,
