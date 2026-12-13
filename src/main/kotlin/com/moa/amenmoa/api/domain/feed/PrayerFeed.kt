@@ -28,6 +28,7 @@ internal data class FeedMember(
     val following: Long,
     val privateProfile: Boolean,
     val topicCount: Long?,
+    val calendarAvailable: Boolean,
 )
 internal enum class ConnectionList { FOLLOWERS, FOLLOWING }
 internal data class ConnectionPage(val items: List<FeedMember>, val nextBefore: String?)
@@ -282,6 +283,7 @@ internal class PrayerFeed(
             row.getString("avatar_version"), row.getLong("id") == viewer, row.getBoolean("followed"),
             row.getLong("follower_count"), row.getLong("following_count"),
             row.getBoolean("private_profile"), row.getObject("topic_count", Long::class.javaObjectType),
+            row.getBoolean("calendar_available"),
         )
     }
 
@@ -291,9 +293,15 @@ internal class PrayerFeed(
                 (SELECT COUNT(*) FROM prayer_feed_topics WHERE author_id = a.id)
             END AS topic_count,
             EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = viewer.id AND followed_id = a.id) AS followed,
+            (
+                a.withdrawal_requested_at IS NULL AND COALESCE(s.share_calendar, TRUE)
+                AND EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = viewer.id AND followed_id = a.id)
+                AND EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = a.id AND followed_id = viewer.id)
+            ) AS calendar_available,
             (SELECT COUNT(*) FROM prayer_follows WHERE followed_id = a.id) AS follower_count,
             (SELECT COUNT(*) FROM prayer_follows WHERE follower_id = a.id) AS following_count
         FROM accounts a CROSS JOIN (SELECT ? AS id) viewer
+        LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
     """.trimIndent()
 
     fun groups(account: Long): List<FeedGroup> = jdbc.query(

@@ -61,7 +61,8 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
     }
 
     fun memberTopics(account: Long, author: Long, before: Long?): FeedPage =
-        page(account, before, "t.author_id = ? AND (${accessFor(viewer)})", author)
+        if (account == author) page(account, before, "t.author_id = ?", author)
+        else page(account, before, "t.author_id = ? AND t.visibility = 'FOLLOWERS' AND (${accessFor(viewer)})", author)
 
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage =
         page(account, before, "t.group_id = ? AND ${groupAccess(viewer)}", group)

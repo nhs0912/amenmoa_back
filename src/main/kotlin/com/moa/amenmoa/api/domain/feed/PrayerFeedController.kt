@@ -194,6 +194,11 @@ internal class PrayerFeedController(
     fun saveActivityGoal(@AuthenticationPrincipal jwt: Jwt, @RequestBody goal: ActivityGoal) =
         activity.saveGoal(account(jwt), goal)
 
+    @PutMapping("/activity/goal-history")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun importGoalHistory(@AuthenticationPrincipal jwt: Jwt, @RequestBody history: Map<String, Int>) =
+        activity.importGoalHistory(account(jwt), history)
+
     @GetMapping("/members/{id}/prayer-calendar")
     fun prayerCalendar(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) = activity.calendar(account(jwt), id)
 

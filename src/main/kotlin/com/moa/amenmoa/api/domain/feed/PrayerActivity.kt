@@ -10,9 +10,17 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 
 internal data class ActivityGoal(val minutes: Int, val offsetMinutes: Int)
-internal data class ActivitySharing(val recipients: List<String> = emptyList(), val shareCalendar: Boolean = false)
+internal data class ActivitySharing(val recipients: List<String> = emptyList(), val shareCalendar: Boolean = true)
 internal data class ActivitySharingUpdate(val recipients: List<String>, val shareCalendar: Boolean, val goal: ActivityGoal)
-internal data class SharedPrayerCalendar(val days: List<String>, val currentStreak: Int, val longestStreak: Int)
+internal data class PrayerCalendarDay(val seconds: Long, val goalMinutes: Int?)
+internal data class SharedPrayerCalendar(
+    val days: List<String>,
+    val currentStreak: Int,
+    val longestStreak: Int,
+    val today: String,
+    val daily: Map<String, PrayerCalendarDay>,
+    val goalHistory: Map<String, Int>,
+)
 
 @Service
 internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifications: PrayerNotifications) {
@@ -25,7 +33,7 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
             """.trimIndent(), { row, _ -> row.getString(1) }, account,
         ),
         jdbc.query("SELECT share_calendar FROM prayer_activity_settings WHERE account_id = ?",
-            { row, _ -> row.getBoolean(1) }, account).firstOrNull() ?: false,
+            { row, _ -> row.getBoolean(1) }, account).firstOrNull() ?: true,
     )
 
     @Transactional
@@ -46,6 +54,7 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
         return settings(account)
     }
 
+    @Transactional
     fun saveGoal(account: Long, goal: ActivityGoal) {
         if (goal.minutes !in 0..1440 || goal.offsetMinutes !in -720..840) {
             throw FeedFailure(HttpStatus.BAD_REQUEST, "하루 기도 목표를 확인해 주세요.")
@@ -57,7 +66,30 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
                 goal_minutes = incoming.goal_minutes, utc_offset_minutes = incoming.utc_offset_minutes
             """.trimIndent(), account, goal.minutes, goal.offsetMinutes,
         )
+        jdbc.update(
+            """
+            INSERT INTO prayer_daily_goals (account_id, effective_day, goal_minutes)
+            VALUES (?, ?, ?) AS incoming ON DUPLICATE KEY UPDATE goal_minutes = incoming.goal_minutes
+            """.trimIndent(), account, LocalDate.now(ZoneOffset.ofTotalSeconds(goal.offsetMinutes * 60)), goal.minutes,
+        )
     }
+
+    fun importGoalHistory(account: Long, history: Map<String, Int>) {
+        if (history.size > 5000) invalidHistory()
+        val latest = LocalDate.now(ZoneOffset.ofHours(14))
+        val entries = history.map { (key, minutes) ->
+            val day = runCatching { LocalDate.parse(key) }.getOrElse { invalidHistory() }
+            if (day.year < 2000 || day > latest || minutes !in 0..1440) invalidHistory()
+            arrayOf<Any>(account, day, minutes)
+        }
+        if (entries.isNotEmpty()) jdbc.batchUpdate(
+            "INSERT IGNORE INTO prayer_daily_goals (account_id, effective_day, goal_minutes) VALUES (?, ?, ?)",
+            entries,
+        )
+    }
+
+    private fun invalidHistory(): Nothing =
+        throw FeedFailure(HttpStatus.BAD_REQUEST, "하루 기도 목표를 확인해 주세요.")
 
     fun lockGoal(account: Long): ActivityGoal? = jdbc.query(
         "SELECT goal_minutes, utc_offset_minutes FROM prayer_activity_settings WHERE account_id = ? AND goal_minutes > 0 FOR UPDATE",
@@ -94,23 +126,49 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
 
     @Transactional(readOnly = true)
     fun calendar(viewer: Long, member: Long): SharedPrayerCalendar {
-        val minutes = jdbc.query(
+        val (minutes, currentGoal) = jdbc.query(
             """
-            SELECT s.utc_offset_minutes FROM prayer_activity_settings s
-            JOIN accounts a ON a.id = s.account_id AND a.withdrawal_requested_at IS NULL
-            JOIN prayer_follows f ON f.followed_id = s.account_id AND f.follower_id = ?
-            WHERE s.account_id = ? AND s.share_calendar
-            """.trimIndent(), { row, _ -> row.getInt(1) }, viewer, member,
+            SELECT COALESCE(s.utc_offset_minutes, 540), COALESCE(s.goal_minutes, 0)
+            FROM accounts a
+            LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
+            JOIN prayer_follows outgoing ON outgoing.followed_id = a.id AND outgoing.follower_id = ?
+            JOIN prayer_follows incoming ON incoming.follower_id = a.id AND incoming.followed_id = outgoing.follower_id
+            WHERE a.id = ? AND a.withdrawal_requested_at IS NULL AND COALESCE(s.share_calendar, TRUE)
+            """.trimIndent(), { row, _ -> row.getInt(1) to row.getInt(2) }, viewer, member,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "공유된 기도 캘린더가 없어요.")
-        val offset = ZoneOffset.ofTotalSeconds(minutes * 60)
-        val today = LocalDate.now(offset)
-        val days = jdbc.query(
+        val today = LocalDate.now(ZoneOffset.ofTotalSeconds(minutes * 60))
+        val totals = jdbc.query(
             """
-            SELECT DISTINCT DATE(TIMESTAMPADD(MINUTE, ?, prayed_at)) AS prayer_day FROM prayer_records
-            WHERE account_id = ? AND seconds > 0 AND deleted_at IS NULL AND prayed_at < ? ORDER BY prayer_day
-            """.trimIndent(), { row, _ -> row.getObject(1, LocalDate::class.java) },
+            SELECT DATE(TIMESTAMPADD(MINUTE, ?, prayed_at)) AS prayer_day, SUM(seconds) AS prayer_seconds
+            FROM prayer_records WHERE account_id = ? AND seconds > 0 AND deleted_at IS NULL AND prayed_at < ?
+            GROUP BY prayer_day ORDER BY prayer_day
+            """.trimIndent(),
+            { row, _ -> row.getObject(1, LocalDate::class.java) to row.getLong(2) },
             minutes, member, LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC),
-        )
+        ).toMap()
+        val goals = jdbc.query(
+            "SELECT effective_day, goal_minutes FROM prayer_daily_goals WHERE account_id = ? ORDER BY effective_day",
+            { row, _ -> row.getObject(1, LocalDate::class.java) to row.getInt(2) }, member,
+        ).toMap().toSortedMap()
+        // The previous schema stored only the current goal and days with a sent alert.
+        if (goals.isEmpty() && currentGoal > 0) goals[today] = currentGoal
+        val milestones = jdbc.query(
+            "SELECT goal_day, goal_minutes FROM prayer_goal_events WHERE account_id = ?",
+            { row, _ -> row.getObject(1, LocalDate::class.java) to row.getInt(2) }, member,
+        ).toMap()
+        val goalEntries = goals.entries.iterator()
+        var next = if (goalEntries.hasNext()) goalEntries.next() else null
+        var goal: Int? = null
+        val daily = totals.map { (day, seconds) ->
+            while (true) {
+                val update = next ?: break
+                if (update.key > day) break
+                goal = update.value
+                next = if (goalEntries.hasNext()) goalEntries.next() else null
+            }
+            day.toString() to PrayerCalendarDay(seconds, goal ?: milestones[day])
+        }.toMap()
+        val days = totals.keys
         var previous: LocalDate? = null
         var streak = 0
         var best = 0
@@ -120,6 +178,8 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
             previous = day
         }
         return SharedPrayerCalendar(days.map(LocalDate::toString),
-            if (previous == today || previous == today.minusDays(1)) streak else 0, best)
+            if (previous == today || previous == today.minusDays(1)) streak else 0, best,
+            today.toString(), daily, goals.mapKeys { it.key.toString() },
+        )
     }
 }

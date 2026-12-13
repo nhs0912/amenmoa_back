@@ -103,7 +103,7 @@ class PrayerRecordsIntegrationTests {
     }
 
     @Test
-    fun `milestone alerts require selected followers and shared calendars contain dates only`() {
+    fun `milestones require selected followers and mutual calendars expose only daily summaries`() {
         val (ownerId, owner) = testAccount()
         val (selectedId, selected) = testAccount()
         val (_, unselected) = testAccount()
@@ -119,6 +119,10 @@ class PrayerRecordsIntegrationTests {
         request("PUT", 200, selected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
         request("PUT", 200, unselected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
         request("GET", 404, selected, calendarPath, path = PRAYER_FEED_PATH)
+        request("PUT", 200, owner, "/members/$selectedId/follow", path = PRAYER_FEED_PATH)
+        request("GET", 200, selected, calendarPath, path = PRAYER_FEED_PATH)
+        request("PUT", 204, owner, "/activity/goal-history",
+            mapOf(today.minusDays(1).toString() to 1), PRAYER_FEED_PATH)
         request("PUT", 204, owner, "/activity/goal", mapOf("minutes" to 1, "offsetMinutes" to 0), PRAYER_FEED_PATH)
         request("POST", 204, owner, body = todayRecord)
         assertTrue(json.readTree(request("GET", 200, selected, "/notifications", path = PRAYER_FEED_PATH).body()).path("items").isEmpty)
@@ -151,13 +155,42 @@ class PrayerRecordsIntegrationTests {
         assertEquals(2, calendar.path("currentStreak").intValue())
         assertEquals(2, calendar.path("longestStreak").intValue())
         assertEquals(today.minusDays(1).toString(), calendar.path("days")[0].stringValue())
+        val daily = calendar.path("daily")
+        assertEquals(120, daily.path(today.toString()).path("seconds").intValue())
+        assertEquals(2, daily.path(today.toString()).path("goalMinutes").intValue())
+        assertEquals(1, daily.path(today.minusDays(1).toString()).path("goalMinutes").intValue())
         assertTrue(!calendarResponse.body().contains("Private prayer"))
         request("GET", 404, outsider, calendarPath, path = PRAYER_FEED_PATH)
+        request("PUT", 200, owner, "/activity/sharing",
+            sharing + ("shareCalendar" to false), PRAYER_FEED_PATH)
+        request("GET", 404, selected, calendarPath, path = PRAYER_FEED_PATH)
+        request("PUT", 200, owner, "/activity/sharing", sharing, PRAYER_FEED_PATH)
         request("DELETE", 200, selected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
         request("GET", 404, selected, calendarPath, path = PRAYER_FEED_PATH)
         request("PUT", 200, selected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
         val settings = json.readTree(request("GET", 200, owner, "/activity/sharing", path = PRAYER_FEED_PATH).body())
         assertTrue(settings.path("recipients").isEmpty)
+    }
+
+    @Test
+    fun `profile posts expose only follower posts to other users`() {
+        val (ownerId, owner) = testAccount()
+        val (_, follower) = testAccount()
+        val (_, outsider) = testAccount()
+        for (visibility in listOf("FOLLOWERS", "PRIVATE", "PUBLIC")) {
+            request("POST", 201, owner, body = mapOf(
+                "requestId" to UUID.randomUUID().toString(),
+                "title" to visibility,
+                "visibility" to visibility,
+            ), path = PRAYER_FEED_PATH)
+        }
+        val path = "/members/$ownerId/topics"
+        request("PUT", 200, follower, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
+        fun items(token: String) = json.readTree(request("GET", 200, token, path, path = PRAYER_FEED_PATH).body()).path("items")
+        assertEquals(3, items(owner).size())
+        assertEquals(1, items(follower).size())
+        assertEquals("FOLLOWERS", items(follower)[0].path("title").stringValue())
+        assertTrue(items(outsider).isEmpty)
     }
 
     private fun accountToken(): String = testAccount().second
