@@ -127,6 +127,11 @@ internal class PrayerFeedController(
     fun delete(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         feed.delete(account(jwt), id)
 
+    @PutMapping("/{id}/timer-starts/{session}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun startTopicTimer(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID) =
+        feed.startTopicTimer(account(jwt), id, session)
+
     @GetMapping("/{id}/prayer-participants")
     fun prayerParticipants(
         @AuthenticationPrincipal jwt: Jwt,

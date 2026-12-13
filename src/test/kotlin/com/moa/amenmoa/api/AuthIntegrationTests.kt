@@ -386,6 +386,61 @@ class AuthIntegrationTests {
 	}
 
 	@Test
+	fun followAndPrayerStartAlertsHonorAccountChoices() {
+		fun user(nickname: String): Pair<String, String> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "activity-alert-test")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			val id = request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue()
+			return token to id
+		}
+		val (author, authorId) = user("activity_author")
+		val (reader, readerId) = user("activity_reader")
+		val (other, _) = user("activity_other")
+		val feed = "/prayer-feed"
+		val inbox = "$feed/notifications"
+		fun items(token: String) = request("GET", inbox, 200, token = token).json().path("items")
+		fun preferences(token: String, vararg flags: Pair<String, Boolean>) =
+			request("PUT", "$inbox/preferences", 200,
+				mapOf("groupInvite" to true, "comments" to false, "roomStart" to false) + flags.toMap(), token)
+
+		repeat(2) { request("PUT", "$feed/members/$authorId/follow", 200, token = reader) }
+		assertEquals(1, items(author).size())
+		assertEquals("FOLLOW", items(author)[0].path("kind").stringValue())
+		assertEquals(readerId, items(author)[0].path("targetId").stringValue())
+		preferences(author, "followAlerts" to false)
+		request("PUT", "$feed/members/$authorId/follow", 200, token = other)
+		assertEquals(1, items(author).size())
+
+		fun post(visibility: String) = request("POST", feed, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "기도 시작 테스트",
+			"body" to "기도 내용", "visibility" to visibility,
+		), author).json().path("id").stringValue()
+		val topic = post("PUBLIC")
+		val privateTopic = post("PRIVATE")
+		val session = UUID.randomUUID()
+		request("PUT", "$feed/$privateTopic/timer-starts/$session", 404, token = reader)
+		preferences(reader, "sharePrayerStart" to false)
+		request("PUT", "$feed/$topic/timer-starts/$session", 204, token = reader)
+		assertEquals(1, items(author).size())
+		preferences(reader, "sharePrayerStart" to true)
+		repeat(2) { request("PUT", "$feed/$topic/timer-starts/$session", 204, token = reader) }
+		request("PUT", "$feed/$topic/timer-starts/$session", 204, token = author)
+		assertEquals(2, items(author).size())
+		assertEquals("TOPIC_TIMER_START", items(author)[0].path("kind").stringValue())
+		assertEquals(topic, items(author)[0].path("targetId").stringValue())
+
+		val comment = request("POST", "$feed/$topic/comments", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "body" to "기도 댓글 미리보기",
+		), reader).json().path("id").stringValue()
+		assertEquals(comment, items(author)[0].path("commentId").stringValue())
+		assertEquals("기도 댓글 미리보기", items(author)[0].path("preview").stringValue())
+		preferences(author, "notificationPreviews" to false)
+		assertFalse(items(author)[0].path("previewEnabled").asBoolean())
+		assertTrue(items(author)[0].path("preview").isNull)
+	}
+
+	@Test
 	fun notificationsAreReadableOnlyByTheRecipientAndPublishedOnce() {
 		fun user(nickname: String): Pair<String, String> {
 			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "notification-test-password")

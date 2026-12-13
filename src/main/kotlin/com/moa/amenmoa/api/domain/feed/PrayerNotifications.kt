@@ -7,8 +7,9 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START }
 
 internal data class NotificationPreferences(
     val groupInvite: Boolean,
@@ -16,6 +17,9 @@ internal data class NotificationPreferences(
     val roomStart: Boolean,
     val mentions: Boolean? = null,
     val mentionDigest: Boolean? = null,
+    val followAlerts: Boolean? = null,
+    val sharePrayerStart: Boolean? = null,
+    val notificationPreviews: Boolean? = null,
 )
 
 internal data class PrayerNotification(
@@ -25,6 +29,9 @@ internal data class PrayerNotification(
     val title: String,
     val createdAt: String,
     val read: Boolean,
+    val previewEnabled: Boolean,
+    val preview: String?,
+    val commentId: String?,
 )
 
 internal data class PrayerNotificationPage(val items: List<PrayerNotification>, val nextBefore: String?)
@@ -38,10 +45,15 @@ internal class PrayerNotifications(
     fun list(account: Long, before: Long?): PrayerNotificationPage {
         val rows = jdbc.query(
             """
-            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id) AS destination,
-                COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR)) AS target_title, n.created_at, n.read_at IS NOT NULL AS is_read
+            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id, n.follower_id) AS destination,
+                COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname) AS target_title,
+                n.created_at, n.read_at IS NOT NULL AS is_read, n.comment_id,
+                COALESCE(pref.notification_previews, TRUE) AS preview_enabled,
+                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN LEFT(c.body, 180) END AS preview_text
             FROM prayer_notifications n
             $visibleTargets
+            LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
+            LEFT JOIN prayer_notification_preferences pref ON pref.account_id = n.account_id
             WHERE n.account_id = ? AND n.id < ? AND ($visible)
             ORDER BY n.id DESC LIMIT ?
             """.trimIndent(),
@@ -50,7 +62,8 @@ internal class PrayerNotifications(
                     row.getString("id"), NotificationKind.valueOf(row.getString("kind")),
                     row.getString("destination"), row.getString("target_title"),
                     row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
-                    row.getBoolean("is_read"),
+                    row.getBoolean("is_read"), row.getBoolean("preview_enabled"),
+                    row.getString("preview_text"), row.getString("comment_id"),
                 )
             }, account, before ?: Long.MAX_VALUE, pageSize + 1,
         )
@@ -94,22 +107,86 @@ internal class PrayerNotifications(
     }
 
     fun preferences(account: Long): NotificationPreferences = jdbc.query(
-        "SELECT group_invite, comments, room_start, mentions, mention_digest FROM prayer_notification_preferences WHERE account_id = ?",
-        { row, _ -> NotificationPreferences(row.getBoolean(1), row.getBoolean(2), row.getBoolean(3), row.getBoolean(4), row.getBoolean(5)) }, account,
-    ).firstOrNull() ?: NotificationPreferences(groupInvite = true, comments = false, roomStart = false, mentions = true, mentionDigest = true)
+        """
+        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews
+        FROM prayer_notification_preferences WHERE account_id = ?
+        """.trimIndent(),
+        { row, _ -> NotificationPreferences(
+            groupInvite = row.getBoolean("group_invite"),
+            comments = row.getBoolean("comments"),
+            roomStart = row.getBoolean("room_start"),
+            mentions = row.getBoolean("mentions"),
+            mentionDigest = row.getBoolean("mention_digest"),
+            followAlerts = row.getBoolean("follow_alerts"),
+            sharePrayerStart = row.getBoolean("share_prayer_start"),
+            notificationPreviews = row.getBoolean("notification_previews"),
+        ) }, account,
+    ).firstOrNull() ?: NotificationPreferences(
+        groupInvite = true, comments = false, roomStart = false,
+        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true,
+    )
 
     fun savePreferences(account: Long, preferences: NotificationPreferences): NotificationPreferences {
         jdbc.update(
             """
-            INSERT INTO prayer_notification_preferences (account_id, group_invite, comments, room_start, mentions, mention_digest)
-            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE)) AS incoming ON DUPLICATE KEY UPDATE
+            INSERT INTO prayer_notification_preferences
+                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews)
+            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE))
+            AS incoming ON DUPLICATE KEY UPDATE
                 group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start,
                 mentions = COALESCE(?, prayer_notification_preferences.mentions),
-                mention_digest = COALESCE(?, prayer_notification_preferences.mention_digest)
+                mention_digest = COALESCE(?, prayer_notification_preferences.mention_digest),
+                follow_alerts = COALESCE(?, prayer_notification_preferences.follow_alerts),
+                share_prayer_start = COALESCE(?, prayer_notification_preferences.share_prayer_start),
+                notification_previews = COALESCE(?, prayer_notification_preferences.notification_previews)
             """.trimIndent(), account, preferences.groupInvite, preferences.comments, preferences.roomStart,
-            preferences.mentions, preferences.mentionDigest, preferences.mentions, preferences.mentionDigest,
+            preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
+            preferences.notificationPreviews,
+            preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
+            preferences.notificationPreviews,
         )
         return preferences(account)
+    }
+
+    fun followerAdded(follower: Long, recipient: Long) {
+        val inserted = jdbc.update(
+            """
+            INSERT IGNORE INTO prayer_notifications (account_id, kind, target_id, follower_id, created_at)
+            SELECT a.id, 'FOLLOW', ?, ?, UTC_TIMESTAMP(6) FROM accounts a
+            LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
+            WHERE a.id = ? AND a.withdrawal_requested_at IS NULL AND COALESCE(p.follow_alerts, TRUE)
+            """.trimIndent(), follower, follower, recipient,
+        )
+        if (inserted != 0) queueDelivery(recipient, NotificationKind.FOLLOW, follower)
+    }
+
+    fun topicTimerStarted(actor: Long, topic: Long, session: UUID) {
+        val inserted = jdbc.update(
+            """
+            INSERT IGNORE INTO prayer_topic_timer_starts (actor_id, topic_id, session_id)
+            SELECT actor.id, t.id, ? FROM prayer_feed_topics t
+            JOIN accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
+            JOIN accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
+            LEFT JOIN prayer_notification_preferences p ON p.account_id = actor.id
+            WHERE t.id = ? AND author.id <> actor.id AND COALESCE(p.share_prayer_start, TRUE)
+            """.trimIndent(), session.toString(), actor, topic,
+        )
+        if (inserted == 0) return
+        val (event, recipient) = jdbc.queryForObject(
+            """
+            SELECT timer_event.id, t.author_id FROM prayer_topic_timer_starts timer_event
+            JOIN prayer_feed_topics t ON t.id = timer_event.topic_id
+            WHERE timer_event.actor_id = ? AND timer_event.topic_id = ? AND timer_event.session_id = ?
+            """.trimIndent(),
+            { row, _ -> row.getLong(1) to row.getLong(2) }, actor, topic, session.toString(),
+        )
+        jdbc.update(
+            """
+            INSERT INTO prayer_notifications (account_id, kind, target_id, topic_id, timer_start_id, created_at)
+            VALUES (?, 'TOPIC_TIMER_START', ?, ?, ?, UTC_TIMESTAMP(6))
+            """.trimIndent(), recipient, event, topic, event,
+        )
+        queueDelivery(recipient, NotificationKind.TOPIC_TIMER_START, event)
     }
 
     fun mentionAdded(account: Long, topic: Long) {
@@ -223,6 +300,8 @@ internal class PrayerNotifications(
                 WHEN 'ROOM_START' THEN COALESCE(p.room_start, FALSE)
                 WHEN 'MENTION' THEN COALESCE(p.mentions, TRUE)
                 WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
+                WHEN 'FOLLOW' THEN COALESCE(p.follow_alerts, TRUE)
+                WHEN 'TOPIC_TIMER_START' THEN TRUE
                 ELSE COALESCE(p.comments, FALSE)
             END
         """
@@ -231,12 +310,16 @@ internal class PrayerNotifications(
             LEFT JOIN prayer_groups g ON g.id = n.group_id
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
             LEFT JOIN prayer_mention_digests dg ON dg.id = n.digest_id
+            LEFT JOIN accounts follower ON follower.id = n.follower_id AND follower.withdrawal_requested_at IS NULL
         """
         val visible = """
             (g.id IS NOT NULL)
             OR (t.id IS NOT NULL AND (${PrayerTopics.accessFor("n.account_id")}))
             OR (r.id IS NOT NULL AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
             OR dg.id IS NOT NULL
+            OR (follower.nickname IS NOT NULL AND EXISTS (
+                SELECT 1 FROM prayer_follows f WHERE f.follower_id = follower.id AND f.followed_id = n.account_id
+            ))
         """.trimIndent()
     }
 }

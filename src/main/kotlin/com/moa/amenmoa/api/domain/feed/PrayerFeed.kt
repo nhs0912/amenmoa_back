@@ -185,6 +185,7 @@ internal class PrayerFeed(
         { row, _ -> FollowedPerson(row.getString("id"), row.getString("nickname")) }, account,
     )
 
+    @Transactional
     fun follow(account: Long, nickname: String) {
         val key = try {
             normalizeNickname(nickname).key
@@ -207,17 +208,21 @@ internal class PrayerFeed(
 
     private fun followById(account: Long, id: Long) {
         if (id == account) invalid("내 계정은 팔로우할 수 없어요.")
-        jdbc.update(
-            """
-            INSERT INTO prayer_follows (follower_id, followed_id) VALUES (?, ?)
-            ON DUPLICATE KEY UPDATE followed_id = followed_id
-            """.trimIndent(),
+        val inserted = jdbc.update(
+            "INSERT IGNORE INTO prayer_follows (follower_id, followed_id) VALUES (?, ?)",
             account, id,
         )
+        if (inserted != 0) notifications.followerAdded(account, id)
     }
 
     fun unfollow(account: Long, followed: Long) {
         jdbc.update("DELETE FROM prayer_follows WHERE follower_id = ? AND followed_id = ?", account, followed)
+    }
+
+    @Transactional
+    fun startTopicTimer(account: Long, topic: Long, session: UUID) {
+        topics.requireVisible(account, topic)
+        notifications.topicTimerStarted(account, topic, session)
     }
 
     fun member(viewer: Long, id: Long): FeedMember = jdbc.query(
