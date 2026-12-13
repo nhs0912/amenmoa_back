@@ -456,6 +456,11 @@ class AuthIntegrationTests {
 		assertEquals("TOPIC_TIMER_START", items(author)[0].path("kind").stringValue())
 		assertEquals(topic, items(author)[0].path("targetId").stringValue())
 
+		assertEquals("@activity_reader", items(author)[0].path("preview").stringValue())
+		preferences(author, "timerStartAlerts" to false)
+		request("PUT", "$feed/$topic/timer-starts/${UUID.randomUUID()}", 204, token = reader)
+		assertEquals(2, items(author).size())
+
 		val heart = mapOf("type" to "HEART")
 		val reaction = "$feed/$topic/reaction"
 		request("PUT", reaction, 200, heart, author)
@@ -539,7 +544,9 @@ class AuthIntegrationTests {
 
 		val defaults = request("GET", "$inbox/preferences", 200, token = reader).json()
 		assertTrue(defaults.path("groupInvite").asBoolean())
-		assertFalse(defaults.path("comments").asBoolean())
+		assertTrue(defaults.path("comments").asBoolean())
+		assertTrue(defaults.path("roomStart").asBoolean())
+		assertTrue(defaults.path("pushPreviews").asBoolean())
 		request("PUT", "$inbox/preferences", 200, mapOf(
 			"groupInvite" to false, "comments" to true, "roomStart" to true,
 		), reader)

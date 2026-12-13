@@ -143,15 +143,15 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     internal fun encryptedPreview(pending: Pending): ByteArray? = jdbc.query(
         """
-        SELECT n.id, n.kind, s.p256dh, s.auth_secret, LEFT(c.body, 100) AS snippet, heart_actor.nickname AS actor,
+        SELECT n.id, n.kind, s.p256dh, s.auth_secret, LEFT(c.body, 100) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname) AS actor,
             LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname), 120) AS subject
         FROM prayer_notifications n
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
         JOIN accounts a ON a.id = n.account_id AND a.withdrawal_requested_at IS NULL
-        JOIN prayer_notification_preferences p ON p.account_id = n.account_id AND p.push_previews = TRUE
+        LEFT JOIN prayer_notification_preferences p ON p.account_id = n.account_id
         LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
         ${PrayerNotifications.visibleTargets}
-        WHERE n.id = ? AND n.account_id = ? AND n.read_at IS NULL
+        WHERE n.id = ? AND n.account_id = ? AND n.read_at IS NULL AND COALESCE(p.push_previews, TRUE)
           AND s.p256dh IS NOT NULL AND s.auth_secret IS NOT NULL
           AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})
         """.trimIndent(),

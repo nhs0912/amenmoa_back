@@ -22,6 +22,7 @@ internal data class NotificationPreferences(
     val notificationPreviews: Boolean? = null,
     val pushPreviews: Boolean? = null,
     val heartAlerts: Boolean? = null,
+    val timerStartAlerts: Boolean? = null,
 )
 
 internal data class PrayerNotification(
@@ -51,7 +52,7 @@ internal class PrayerNotifications(
                 COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname) AS target_title,
                 n.created_at, n.read_at IS NOT NULL AS is_read, n.comment_id,
                 COALESCE(pref.notification_previews, TRUE) AS preview_enabled,
-                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CONCAT('@', heart_actor.nickname), LEFT(c.body, 180)) END AS preview_text
+                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CONCAT('@', COALESCE(heart_actor.nickname, timer_actor.nickname)), LEFT(c.body, 180)) END AS preview_text
             FROM prayer_notifications n
             $visibleTargets
             LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
@@ -110,7 +111,7 @@ internal class PrayerNotifications(
 
     fun preferences(account: Long): NotificationPreferences = jdbc.query(
         """
-        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts
+        SELECT group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts
         FROM prayer_notification_preferences WHERE account_id = ?
         """.trimIndent(),
         { row, _ -> NotificationPreferences(
@@ -124,18 +125,19 @@ internal class PrayerNotifications(
             notificationPreviews = row.getBoolean("notification_previews"),
             pushPreviews = row.getBoolean("push_previews"),
             heartAlerts = row.getBoolean("heart_alerts"),
+            timerStartAlerts = row.getBoolean("timer_start_alerts"),
         ) }, account,
     ).firstOrNull() ?: NotificationPreferences(
-        groupInvite = true, comments = false, roomStart = false,
-        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true, pushPreviews = false, heartAlerts = true,
+        groupInvite = true, comments = true, roomStart = true,
+        mentions = true, mentionDigest = true, followAlerts = true, sharePrayerStart = true, notificationPreviews = true, pushPreviews = true, heartAlerts = true, timerStartAlerts = true,
     )
 
     fun savePreferences(account: Long, preferences: NotificationPreferences): NotificationPreferences {
         jdbc.update(
             """
             INSERT INTO prayer_notification_preferences
-                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts)
-            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, FALSE), COALESCE(?, TRUE))
+                (account_id, group_invite, comments, room_start, mentions, mention_digest, follow_alerts, share_prayer_start, notification_previews, push_previews, heart_alerts, timer_start_alerts)
+            VALUES (?, ?, ?, ?, COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE), COALESCE(?, TRUE))
             AS incoming ON DUPLICATE KEY UPDATE
                 group_invite = incoming.group_invite, comments = incoming.comments, room_start = incoming.room_start,
                 mentions = COALESCE(?, prayer_notification_preferences.mentions),
@@ -144,12 +146,13 @@ internal class PrayerNotifications(
                 share_prayer_start = COALESCE(?, prayer_notification_preferences.share_prayer_start),
                 notification_previews = COALESCE(?, prayer_notification_preferences.notification_previews),
                 push_previews = COALESCE(?, prayer_notification_preferences.push_previews),
-                heart_alerts = COALESCE(?, prayer_notification_preferences.heart_alerts)
+                heart_alerts = COALESCE(?, prayer_notification_preferences.heart_alerts),
+                timer_start_alerts = COALESCE(?, prayer_notification_preferences.timer_start_alerts)
             """.trimIndent(), account, preferences.groupInvite, preferences.comments, preferences.roomStart,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews, preferences.pushPreviews, preferences.heartAlerts,
+            preferences.notificationPreviews, preferences.pushPreviews, preferences.heartAlerts, preferences.timerStartAlerts,
             preferences.mentions, preferences.mentionDigest, preferences.followAlerts, preferences.sharePrayerStart,
-            preferences.notificationPreviews, preferences.pushPreviews, preferences.heartAlerts,
+            preferences.notificationPreviews, preferences.pushPreviews, preferences.heartAlerts, preferences.timerStartAlerts,
         )
         return preferences(account)
     }
@@ -197,12 +200,14 @@ internal class PrayerNotifications(
     fun topicTimerStarted(actor: Long, topic: Long, session: UUID) {
         val inserted = jdbc.update(
             """
-            INSERT IGNORE INTO prayer_topic_timer_starts (actor_id, topic_id, session_id)
-            SELECT actor.id, t.id, ? FROM prayer_feed_topics t
+            INSERT IGNORE INTO prayer_topic_timer_starts (actor_id, topic_id, session_id, actor_shared)
+            SELECT actor.id, t.id, ?, TRUE FROM prayer_feed_topics t
             JOIN accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
             JOIN accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_notification_preferences p ON p.account_id = actor.id
+            LEFT JOIN prayer_notification_preferences receiver ON receiver.account_id = author.id
             WHERE t.id = ? AND author.id <> actor.id AND COALESCE(p.share_prayer_start, TRUE)
+              AND COALESCE(receiver.timer_start_alerts, TRUE)
             """.trimIndent(), session.toString(), actor, topic,
         )
         if (inserted == 0) return
@@ -331,13 +336,13 @@ internal class PrayerNotifications(
         const val pushEnabled = """
             CASE n.kind
                 WHEN 'GROUP_INVITE' THEN COALESCE(p.group_invite, TRUE)
-                WHEN 'ROOM_START' THEN COALESCE(p.room_start, FALSE)
+                WHEN 'ROOM_START' THEN COALESCE(p.room_start, TRUE)
                 WHEN 'MENTION' THEN COALESCE(p.mentions, TRUE)
                 WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
                 WHEN 'FOLLOW' THEN COALESCE(p.follow_alerts, TRUE)
-                WHEN 'TOPIC_TIMER_START' THEN TRUE
+                WHEN 'TOPIC_TIMER_START' THEN COALESCE(p.timer_start_alerts, TRUE)
                 WHEN 'TOPIC_HEART' THEN COALESCE(p.heart_alerts, TRUE)
-                ELSE COALESCE(p.comments, FALSE)
+                ELSE COALESCE(p.comments, TRUE)
             END
         """
         const val visibleTargets = """
@@ -346,6 +351,8 @@ internal class PrayerNotifications(
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
             LEFT JOIN prayer_mention_digests dg ON dg.id = n.digest_id
             LEFT JOIN accounts follower ON follower.id = n.follower_id AND follower.withdrawal_requested_at IS NULL
+            LEFT JOIN prayer_topic_timer_starts started_event ON started_event.id = n.timer_start_id AND started_event.actor_shared
+            LEFT JOIN accounts timer_actor ON timer_actor.id = started_event.actor_id AND timer_actor.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_heart_events heart_event ON heart_event.id = n.heart_event_id
             LEFT JOIN accounts heart_actor ON heart_actor.id = heart_event.actor_id AND heart_actor.withdrawal_requested_at IS NULL
         """
