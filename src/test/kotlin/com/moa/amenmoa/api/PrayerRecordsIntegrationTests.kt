@@ -1,5 +1,6 @@
 package com.moa.amenmoa.api
 
+import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
 import com.moa.amenmoa.api.domain.records.PRAYER_RECORDS_PATH
 import com.moa.amenmoa.api.domain.records.PrayerRecord
 import com.moa.amenmoa.api.global.security.AuthProperties
@@ -108,7 +109,6 @@ class PrayerRecordsIntegrationTests {
         val (_, unselected) = testAccount()
         val (outsiderId, outsider) = testAccount()
         val calendarPath = "/members/$ownerId/prayer-calendar"
-        val feedPath = "/v1/prayer-feed"
         val today = LocalDate.now(ZoneOffset.UTC)
         val todayRecord = PrayerRecord(
             "goal-first", "Private prayer title", 60,
@@ -116,19 +116,19 @@ class PrayerRecordsIntegrationTests {
             "Private prayer note", "개인 기도",
         )
 
-        request("PUT", 200, selected, "/members/$ownerId/follow", path = feedPath)
-        request("PUT", 200, unselected, "/members/$ownerId/follow", path = feedPath)
-        request("GET", 404, selected, calendarPath, path = feedPath)
-        request("PUT", 204, owner, "/activity/goal", mapOf("minutes" to 1, "offsetMinutes" to 0), feedPath)
+        request("PUT", 200, selected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
+        request("PUT", 200, unselected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
+        request("GET", 404, selected, calendarPath, path = PRAYER_FEED_PATH)
+        request("PUT", 204, owner, "/activity/goal", mapOf("minutes" to 1, "offsetMinutes" to 0), PRAYER_FEED_PATH)
         request("POST", 204, owner, body = todayRecord)
-        assertTrue(json.readTree(request("GET", 200, selected, "/notifications", path = feedPath).body()).path("items").isEmpty)
+        assertTrue(json.readTree(request("GET", 200, selected, "/notifications", path = PRAYER_FEED_PATH).body()).path("items").isEmpty)
 
         val sharing = mapOf(
             "recipients" to listOf(selectedId.toString(), outsiderId.toString()),
             "shareCalendar" to true,
             "goal" to mapOf("minutes" to 2, "offsetMinutes" to 0),
         )
-        val saved = request("PUT", 200, owner, "/activity/sharing", sharing, feedPath)
+        val saved = request("PUT", 200, owner, "/activity/sharing", sharing, PRAYER_FEED_PATH)
         assertEquals(1, json.readTree(saved.body()).path("recipients").size())
 
         val secondRecord = todayRecord.copy(id = "goal-second")
@@ -138,25 +138,25 @@ class PrayerRecordsIntegrationTests {
             id = "goal-yesterday",
             date = today.minusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
         ))
-        val items = json.readTree(request("GET", 200, selected, "/notifications", path = feedPath).body()).path("items")
+        val items = json.readTree(request("GET", 200, selected, "/notifications", path = PRAYER_FEED_PATH).body()).path("items")
         assertEquals(1, items.size())
         assertEquals("PRAYER_GOAL", items[0].path("kind").stringValue())
         assertEquals(ownerId.toString(), items[0].path("targetId").stringValue())
         assertEquals("2", items[0].path("preview").stringValue())
-        assertTrue(json.readTree(request("GET", 200, unselected, "/notifications", path = feedPath).body()).path("items").isEmpty)
-        assertTrue(json.readTree(request("GET", 200, outsider, "/notifications", path = feedPath).body()).path("items").isEmpty)
+        assertTrue(json.readTree(request("GET", 200, unselected, "/notifications", path = PRAYER_FEED_PATH).body()).path("items").isEmpty)
+        assertTrue(json.readTree(request("GET", 200, outsider, "/notifications", path = PRAYER_FEED_PATH).body()).path("items").isEmpty)
 
-        val calendarResponse = request("GET", 200, selected, calendarPath, path = feedPath)
+        val calendarResponse = request("GET", 200, selected, calendarPath, path = PRAYER_FEED_PATH)
         val calendar = json.readTree(calendarResponse.body())
         assertEquals(2, calendar.path("currentStreak").intValue())
         assertEquals(2, calendar.path("longestStreak").intValue())
         assertEquals(today.minusDays(1).toString(), calendar.path("days")[0].stringValue())
         assertTrue(!calendarResponse.body().contains("Private prayer"))
-        request("GET", 404, outsider, calendarPath, path = feedPath)
-        request("DELETE", 200, selected, "/members/$ownerId/follow", path = feedPath)
-        request("GET", 404, selected, calendarPath, path = feedPath)
-        request("PUT", 200, selected, "/members/$ownerId/follow", path = feedPath)
-        val settings = json.readTree(request("GET", 200, owner, "/activity/sharing", path = feedPath).body())
+        request("GET", 404, outsider, calendarPath, path = PRAYER_FEED_PATH)
+        request("DELETE", 200, selected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
+        request("GET", 404, selected, calendarPath, path = PRAYER_FEED_PATH)
+        request("PUT", 200, selected, "/members/$ownerId/follow", path = PRAYER_FEED_PATH)
+        val settings = json.readTree(request("GET", 200, owner, "/activity/sharing", path = PRAYER_FEED_PATH).body())
         assertTrue(settings.path("recipients").isEmpty)
     }
 
