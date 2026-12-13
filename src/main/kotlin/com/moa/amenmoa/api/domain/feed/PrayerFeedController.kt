@@ -36,6 +36,7 @@ internal class PrayerFeedController(
     private val webPush: NotificationWebPush,
     private val notifications: PrayerNotifications,
     private val mentions: PrayerMentions,
+    private val activity: PrayerActivity,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
@@ -180,6 +181,21 @@ internal class PrayerFeedController(
     @DeleteMapping("/{id}/bookmark")
     fun removeBookmark(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         interactions.bookmark(account(jwt), id, enabled = false)
+
+    @GetMapping("/activity/sharing")
+    fun activitySharing(@AuthenticationPrincipal jwt: Jwt) = activity.settings(account(jwt))
+
+    @PutMapping("/activity/sharing")
+    fun saveActivitySharing(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ActivitySharingUpdate) =
+        activity.saveSharing(account(jwt), request)
+
+    @PutMapping("/activity/goal")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun saveActivityGoal(@AuthenticationPrincipal jwt: Jwt, @RequestBody goal: ActivityGoal) =
+        activity.saveGoal(account(jwt), goal)
+
+    @GetMapping("/members/{id}/prayer-calendar")
+    fun prayerCalendar(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) = activity.calendar(account(jwt), id)
 
     @GetMapping("/members/search")
     fun searchMembers(@AuthenticationPrincipal jwt: Jwt, @RequestParam query: String) =

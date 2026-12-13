@@ -155,8 +155,8 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     internal fun deliveryContent(pending: Pending): DeliveryContent? = jdbc.query(
         """
-        SELECT n.id, n.kind, ${PrayerNotifications.previewMode} AS preview_mode, s.p256dh, s.auth_secret, LEFT(c.body, 180) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname) AS actor,
-            LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname), 120) AS subject
+        SELECT n.id, n.kind, ${PrayerNotifications.previewMode} AS preview_mode, s.p256dh, s.auth_secret, COALESCE(CAST(goal_event.goal_minutes AS CHAR), LEFT(c.body, 180)) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname) AS actor,
+            LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname), 120) AS subject
         FROM prayer_notifications n
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
         JOIN accounts a ON a.id = n.account_id AND a.withdrawal_requested_at IS NULL

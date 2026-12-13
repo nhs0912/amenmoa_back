@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_HEART }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_HEART, PRAYER_GOAL }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -51,11 +51,11 @@ internal class PrayerNotifications(
     fun list(account: Long, before: Long?, id: Long? = null): PrayerNotificationPage {
         val rows = jdbc.query(
             """
-            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id, n.follower_id) AS destination,
-                COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname) AS target_title,
+            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id, n.follower_id, goal_event.account_id) AS destination,
+                COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname) AS target_title,
                 n.created_at, n.read_at IS NOT NULL AS is_read, n.comment_id,
                 COALESCE(pref.notification_previews, TRUE) AS preview_enabled,
-                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CONCAT('@', COALESCE(heart_actor.nickname, timer_actor.nickname)), LEFT(c.body, 180)) END AS preview_text
+                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CAST(goal_event.goal_minutes AS CHAR), CONCAT('@', COALESCE(heart_actor.nickname, timer_actor.nickname)), LEFT(c.body, 180)) END AS preview_text
             FROM prayer_notifications n
             $visibleTargets
             LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
@@ -330,6 +330,24 @@ internal class PrayerNotifications(
         }
     }
 
+    fun goalAchieved(account: Long, event: Long) {
+        val recipients = jdbc.query(
+            """
+            SELECT r.recipient_id FROM prayer_goal_recipients r
+            JOIN prayer_follows f ON f.follower_id = r.recipient_id AND f.followed_id = r.account_id
+            JOIN accounts a ON a.id = r.recipient_id AND a.withdrawal_requested_at IS NULL
+            WHERE r.account_id = ?
+            """.trimIndent(), { row, _ -> row.getLong(1) }, account,
+        )
+        for (recipient in recipients) {
+            jdbc.update(
+                "INSERT INTO prayer_notifications (account_id, kind, target_id, goal_event_id) VALUES (?, 'PRAYER_GOAL', ?, ?)",
+                recipient, event, event,
+            )
+            queueDelivery(recipient, NotificationKind.PRAYER_GOAL, event)
+        }
+    }
+
     private fun queueDelivery(account: Long, kind: NotificationKind, target: Long) {
         jdbc.update(
             """
@@ -358,11 +376,14 @@ internal class PrayerNotifications(
                 WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
                 WHEN 'FOLLOW' THEN COALESCE(p.follow_alerts, TRUE)
                 WHEN 'TOPIC_TIMER_START' THEN COALESCE(p.timer_start_alerts, TRUE)
+                WHEN 'PRAYER_GOAL' THEN TRUE
                 WHEN 'TOPIC_HEART' THEN COALESCE(p.heart_alerts, TRUE)
                 ELSE COALESCE(p.comments, TRUE)
             END
         """
         const val visibleTargets = """
+            LEFT JOIN prayer_goal_events goal_event ON goal_event.id = n.goal_event_id
+            LEFT JOIN accounts goal_actor ON goal_actor.id = goal_event.account_id AND goal_actor.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_feed_topics t ON t.id = n.topic_id
             LEFT JOIN prayer_groups g ON g.id = n.group_id
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
@@ -379,6 +400,11 @@ internal class PrayerNotifications(
                 AND (n.kind <> 'TOPIC_HEART' OR heart_actor.nickname IS NOT NULL))
             OR (r.id IS NOT NULL AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
             OR dg.id IS NOT NULL
+            OR (goal_actor.id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM prayer_goal_recipients gr JOIN prayer_follows gf
+                    ON gf.followed_id = gr.account_id AND gf.follower_id = gr.recipient_id
+                WHERE gr.account_id = goal_event.account_id AND gr.recipient_id = n.account_id
+            ))
             OR (follower.nickname IS NOT NULL AND EXISTS (
                 SELECT 1 FROM prayer_follows f WHERE f.follower_id = follower.id AND f.followed_id = n.account_id
             ))
