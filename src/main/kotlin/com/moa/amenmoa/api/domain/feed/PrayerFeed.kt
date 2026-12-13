@@ -236,7 +236,7 @@ internal class PrayerFeed(
         """
         $memberSelect
         WHERE a.id <> viewer.id AND NOT a.private_profile AND a.withdrawal_requested_at IS NULL
-            AND a.nickname IS NOT NULL AND TRIM(a.nickname) <> ''
+            AND a.nickname_key IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = viewer.id AND followed_id = a.id)
         ORDER BY EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = a.id AND followed_id = viewer.id) DESC,
             a.id DESC
