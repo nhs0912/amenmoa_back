@@ -369,6 +369,7 @@ class AuthIntegrationTests {
 		assertEquals(2, roster.path("activeCount").intValue())
 		assertEquals(2, roster.path("people").size())
 		assertTrue(roster.path("people").any { it.path("id").stringValue() == hostId })
+		assertEquals(guestId, roster.path("people").single { it.path("mine").asBoolean() }.path("id").stringValue())
 		request("POST", "$room/live-invites", 403, recipient, guest)
 		assertEquals(1, request("POST", "$room/live-invites", 200, recipient, host).json().path("invited").intValue())
 		assertEquals(0, request("POST", "$room/live-invites", 200, recipient, host).json().path("invited").intValue())
@@ -837,6 +838,9 @@ class AuthIntegrationTests {
 		), author).json()
 		val id = topic.path("authorId").stringValue()
 		val profile = "$feed/members/$id"
+		fun recommendations() = request("GET", "$feed/members/recommended", 200, token = reader).json()
+		assertTrue(recommendations().any { it.path("id").stringValue() == id })
+		assertFalse(recommendations().any { it.path("mine").asBoolean() })
 		request("POST", feed, 201, mapOf(
 			"requestId" to UUID.randomUUID().toString(), "title" to "나의 비공개 기도", "visibility" to "PRIVATE",
 		), author)
@@ -867,7 +871,10 @@ class AuthIntegrationTests {
 		assertEquals("public-reader", followers[0].path("userName").stringValue())
 		val mine = request("GET", "$feed/members/me", 200, token = reader).json()
 		assertEquals(1L, mine.path("following").longValue())
+		assertFalse(recommendations().any { it.path("id").stringValue() == id })
 		assertEquals(0L, request("DELETE", "$profile/follow", 200, token = reader).json().path("followers").longValue())
+		request("PUT", "$feed/members/me/privacy", 200, mapOf("privateProfile" to true), author)
+		assertFalse(recommendations().any { it.path("id").stringValue() == id })
 	}
 
 	private fun isAvailable(field: String, value: String): Boolean =

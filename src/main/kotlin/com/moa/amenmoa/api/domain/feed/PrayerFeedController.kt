@@ -202,6 +202,10 @@ internal class PrayerFeedController(
     @GetMapping("/members/{id}/prayer-calendar")
     fun prayerCalendar(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) = activity.calendar(account(jwt), id)
 
+    @GetMapping("/members/recommended")
+    fun recommendedMembers(@AuthenticationPrincipal jwt: Jwt) =
+        feed.recommendedMembers(account(jwt))
+
     @GetMapping("/members/search")
     fun searchMembers(@AuthenticationPrincipal jwt: Jwt, @RequestParam query: String) =
         feed.searchMembers(account(jwt), query)

@@ -232,6 +232,18 @@ internal class PrayerFeed(
         "$memberSelect WHERE a.id = ?", memberMapper(viewer), viewer, id,
     ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "회원 프로필을 찾지 못했어요.")
 
+    fun recommendedMembers(viewer: Long): List<FeedMember> = jdbc.query(
+        """
+        $memberSelect
+        WHERE a.id <> viewer.id AND NOT a.private_profile AND a.withdrawal_requested_at IS NULL
+            AND a.nickname IS NOT NULL AND TRIM(a.nickname) <> ''
+            AND NOT EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = viewer.id AND followed_id = a.id)
+        ORDER BY EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = a.id AND followed_id = viewer.id) DESC,
+            a.id DESC
+        LIMIT 6
+        """.trimIndent(), memberMapper(viewer), viewer,
+    )
+
     fun searchMembers(viewer: Long, query: String): List<FeedMember> {
         val input = query.trim()
         val term = input.removePrefix("@")

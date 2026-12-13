@@ -37,7 +37,7 @@ internal data class PrayerRoom(
     val restricted: Boolean,
 )
 
-internal data class LiveRoomMember(val id: String, val userName: String, val name: String?)
+internal data class LiveRoomMember(val id: String, val userName: String, val name: String?, val mine: Boolean)
 internal data class LiveRoomParticipants(val activeCount: Int, val people: List<LiveRoomMember>)
 internal data class LiveRoomInviteRequest(val accountIds: List<String>)
 internal data class LiveRoomInviteResult(val invited: Int)
@@ -287,7 +287,9 @@ internal class PrayerCommunity(
             FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
             JOIN prayer_rooms r ON r.id = p.room_id
             WHERE r.id = ? AND $activePresence ORDER BY a.nickname, a.id LIMIT 100
-            """.trimIndent(), { row, _ -> LiveRoomMember(row.getString(1), row.getString(2), row.getString(3)) }, room,
+            """.trimIndent(), { row, _ ->
+                LiveRoomMember(row.getString(1), row.getString(2), row.getString(3), row.getLong(1) == viewer)
+            }, room,
         )
         return LiveRoomParticipants(details.activeCount, people)
     }
