@@ -122,7 +122,13 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
                 ) != 1
             ) continue
             val status = try {
-                deliver(requireEndpoint(pending.endpoint), encryptedPreview(pending))
+                val content = deliveryContent(pending)
+                if (content == null) {
+                    // A read, muted or withdrawn notification can be invalidated after claiming it.
+                    discard(pending)
+                    continue
+                }
+                deliver(requireEndpoint(pending.endpoint), content.encrypted)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return
@@ -132,18 +138,24 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             }
             when (status) {
                 404, 410 -> unsubscribe(pending.account, pending.endpoint)
-                in 200..299 -> jdbc.update(
-                    "DELETE FROM prayer_notification_deliveries WHERE notification_id = ? AND endpoint_hash = ?",
-                    pending.notification, pending.hash,
-                )
+                in 200..299 -> discard(pending)
                 else -> logger.warn("Web Push provider returned HTTP {}", status)
             }
         }
     }
 
-    internal fun encryptedPreview(pending: Pending): ByteArray? = jdbc.query(
+    private fun discard(pending: Pending) {
+        jdbc.update(
+            "DELETE FROM prayer_notification_deliveries WHERE notification_id = ? AND endpoint_hash = ?",
+            pending.notification, pending.hash,
+        )
+    }
+
+    internal data class DeliveryContent(val encrypted: ByteArray?)
+
+    internal fun deliveryContent(pending: Pending): DeliveryContent? = jdbc.query(
         """
-        SELECT n.id, n.kind, ${PrayerNotifications.previewMode} AS preview_mode, s.p256dh, s.auth_secret, LEFT(c.body, 100) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname) AS actor,
+        SELECT n.id, n.kind, ${PrayerNotifications.previewMode} AS preview_mode, s.p256dh, s.auth_secret, LEFT(c.body, 180) AS snippet, COALESCE(heart_actor.nickname, timer_actor.nickname) AS actor,
             LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname), 120) AS subject
         FROM prayer_notifications n
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
@@ -152,10 +164,12 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
         ${PrayerNotifications.visibleTargets}
         WHERE n.id = ? AND n.account_id = ? AND n.read_at IS NULL
-          AND s.p256dh IS NOT NULL AND s.auth_secret IS NOT NULL
           AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})
         """.trimIndent(),
         { row, _ ->
+            val p256dh = row.getString("p256dh")
+            val auth = row.getString("auth_secret")
+            if (p256dh == null || auth == null) return@query DeliveryContent(null)
             val mode = PushPreviewMode.valueOf(row.getString("preview_mode"))
             val payload = mutableMapOf<String, String?>("id" to row.getString("id"), "mode" to mode.name)
             if (mode != PushPreviewMode.HIDDEN) payload["kind"] = row.getString("kind")
@@ -164,7 +178,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
                 payload["snippet"] = row.getString("snippet")
                 payload["actor"] = row.getString("actor")
             }
-            WebPushEncryption.encrypt(json.writeValueAsBytes(payload), row.getString("p256dh"), row.getString("auth_secret"))
+            DeliveryContent(WebPushEncryption.encrypt(json.writeValueAsBytes(payload), p256dh, auth))
         }, pending.hash, pending.notification, pending.account,
     ).firstOrNull()
 
