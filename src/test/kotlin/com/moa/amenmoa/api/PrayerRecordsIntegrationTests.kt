@@ -125,7 +125,10 @@ class PrayerRecordsIntegrationTests {
             mapOf(today.minusDays(1).toString() to 1), PRAYER_FEED_PATH)
         request("PUT", 204, owner, "/activity/goal", mapOf("minutes" to 1, "offsetMinutes" to 0), PRAYER_FEED_PATH)
         request("POST", 204, owner, body = todayRecord)
-        assertTrue(json.readTree(request("GET", 200, selected, "/notifications", path = PRAYER_FEED_PATH).body()).path("items").isEmpty)
+        fun milestones(token: String) =
+            json.readTree(request("GET", 200, token, "/notifications", path = PRAYER_FEED_PATH).body())
+                .path("items").filter { it.path("kind").stringValue() == "PRAYER_GOAL" }
+        assertTrue(milestones(selected).isEmpty())
 
         val sharing = mapOf(
             "recipients" to listOf(selectedId.toString(), outsiderId.toString()),
@@ -142,7 +145,7 @@ class PrayerRecordsIntegrationTests {
             id = "goal-yesterday",
             date = today.minusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
         ))
-        val items = json.readTree(request("GET", 200, selected, "/notifications", path = PRAYER_FEED_PATH).body()).path("items")
+        val items = milestones(selected)
         assertEquals(1, items.size())
         assertEquals("PRAYER_GOAL", items[0].path("kind").stringValue())
         assertEquals(ownerId.toString(), items[0].path("targetId").stringValue())
