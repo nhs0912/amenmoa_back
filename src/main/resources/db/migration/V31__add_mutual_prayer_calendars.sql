@@ -11,4 +11,4 @@ CREATE TABLE prayer_daily_goals (
 
 INSERT INTO prayer_daily_goals (account_id, effective_day, goal_minutes)
 SELECT account_id, DATE(TIMESTAMPADD(MINUTE, utc_offset_minutes, UTC_TIMESTAMP())), goal_minutes
-FROM prayer_activity_settings WHERE goal_minutes > 0;
+FROM prayer_activity_settings;

@@ -146,7 +146,7 @@ class PrayerRecordsIntegrationTests {
             date = today.minusDays(1).atStartOfDay().toInstant(ZoneOffset.UTC).toString(),
         ))
         val items = milestones(selected)
-        assertEquals(1, items.size())
+        assertEquals(1, items.size)
         assertEquals("PRAYER_GOAL", items[0].path("kind").stringValue())
         assertEquals(ownerId.toString(), items[0].path("targetId").stringValue())
         assertEquals("2", items[0].path("preview").stringValue())
