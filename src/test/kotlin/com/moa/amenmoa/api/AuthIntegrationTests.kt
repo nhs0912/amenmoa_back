@@ -795,8 +795,7 @@ class AuthIntegrationTests {
 			"requestId" to UUID.randomUUID().toString(), "title" to "나의 비공개 기도", "visibility" to "PRIVATE",
 		), author)
 		val profileTopics = request("GET", "$profile/topics", 200, token = reader).json().path("items")
-		assertEquals(1, profileTopics.size())
-		assertEquals(topic.path("id"), profileTopics[0].path("id"))
+		assertTrue(profileTopics.isEmpty)
 		assertEquals(2, request("GET", "$profile/topics", 200, token = author).json().path("items").size())
 		val image = java.io.ByteArrayOutputStream().also {
 			javax.imageio.ImageIO.write(java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB), "PNG", it)
