@@ -20,6 +20,7 @@ import org.springframework.web.client.RestClientException
 import org.springframework.web.server.ResponseStatusException
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
+import tools.jackson.databind.JsonNode
 
 @Service
 @ConditionalOnProperty(name = ["amenmoa.auth.mode"], havingValue = "supabase", matchIfMissing = true)
@@ -67,6 +68,30 @@ class SupabaseEmailAvailability(
             redisResult(redis.opsForValue().set(key, "1", TAKEN_TTL))
         }
         return !exists
+    }
+
+    // Only signup needs this distinction. Contact email changes must still reject reserved addresses.
+    fun isPendingSignup(input: String): Boolean {
+        val email = input.trim().lowercase(Locale.ROOT)
+        val users = try {
+            supabase.get()
+                .uri("/auth/v1/admin/users?filter={email}&per_page=10", email)
+                .headers {
+                    it.set("apikey", secretKey)
+                    it.setBearerAuth(secretKey)
+                }
+                .retrieve()
+                .body(JsonNode::class.java)?.path("users")
+        } catch (_: RestClientException) {
+            throw unavailable()
+        }
+        if (users == null || !users.isArray) throw unavailable()
+        return users.any { user ->
+            user.path("email").stringValue().equals(email, ignoreCase = true) &&
+                !user.path("confirmation_sent_at").stringValue().isNullOrBlank() &&
+                user.path("email_confirmed_at").stringValue().isNullOrBlank() &&
+                user.path("app_metadata").path("provider").stringValue() == "email"
+        }
     }
 
     // Lettuce can block on first connection acquisition. Keep it within the cache budget too.

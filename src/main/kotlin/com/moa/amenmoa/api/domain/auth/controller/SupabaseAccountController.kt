@@ -30,8 +30,12 @@ class SupabaseAccountController(
     private val emailAvailability: SupabaseEmailAvailability,
 ) {
     @PostMapping(EMAIL_AVAILABILITY_PATH)
-    fun emailAvailability(@RequestBody request: EmailRequest): AvailabilityResponse =
-        AvailabilityResponse(emailAvailability.isAvailable(request.email))
+    fun emailAvailability(@RequestBody request: EmailRequest): SignupAvailability {
+        val available = emailAvailability.isAvailable(request.email)
+        return SignupAvailability(available, !available && emailAvailability.isPendingSignup(request.email))
+    }
+
+    data class SignupAvailability(val available: Boolean, val pendingVerification: Boolean)
 
     @PostMapping(NICKNAME_AVAILABILITY_PATH)
     fun nicknameAvailability(
