@@ -87,10 +87,10 @@ class SupabaseEmailAvailability(
         }
         if (users == null || !users.isArray) throw unavailable()
         return users.any { user ->
-            user.path("email").stringValue().equals(email, ignoreCase = true) &&
-                !user.path("confirmation_sent_at").stringValue().isNullOrBlank() &&
-                user.path("email_confirmed_at").stringValue().isNullOrBlank() &&
-                user.path("app_metadata").path("provider").stringValue() == "email"
+            user.path("email").stringValue(null).equals(email, ignoreCase = true) &&
+                !user.path("confirmation_sent_at").stringValue(null).isNullOrBlank() &&
+                user.path("email_confirmed_at").stringValue(null).isNullOrBlank() &&
+                user.path("app_metadata").path("provider").stringValue(null) == "email"
         }
     }
 
