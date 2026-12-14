@@ -200,9 +200,14 @@ internal class PrayerNotifications(
     }
 
     fun followerAdded(follower: Long, recipient: Long) {
+        // Called only for a newly inserted follow. Retire any earlier follow and its pending deliveries.
+        jdbc.update(
+            "DELETE FROM prayer_notifications WHERE account_id = ? AND kind = 'FOLLOW' AND target_id = ?",
+            recipient, follower,
+        )
         val inserted = jdbc.update(
             """
-            INSERT IGNORE INTO prayer_notifications (account_id, kind, target_id, follower_id, created_at)
+            INSERT INTO prayer_notifications (account_id, kind, target_id, follower_id, created_at)
             SELECT a.id, 'FOLLOW', ?, ?, UTC_TIMESTAMP(6) FROM accounts a
             LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
             WHERE a.id = ? AND a.withdrawal_requested_at IS NULL AND COALESCE(p.follow_alerts, TRUE)
