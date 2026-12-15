@@ -72,7 +72,7 @@ curl -i http://localhost:8080/api/v1/auth/signup \
   -d '{"email":"member@example.com","nickname":"기도모아","password":"example-password-123"}'
 ```
 
-가입 후 로그인 요청으로 토큰을 발급받습니다. 중복 확인 결과는 조회 시점의 상태이며, 최종 가입 시 MySQL의 UNIQUE 제약이 동시 요청에서 중복을 차단합니다. 인증 API의 오류 본문은 `{"code":"..."}` 형식입니다. Bearer 토큰 검증에서 거부된 경우 Spring Security가 HTTP 401과 인증 헤더를 반환합니다.
+가입 후 로그인 요청으로 토큰을 발급받습니다. 중복 확인 결과는 조회 시점의 상태이며, 최종 가입 시 MySQL의 UNIQUE 제약이 동시 요청에서 중복을 차단합니다. 인증 및 API 오류 본문은 `{"code":"...","message":"..."}` 형식입니다(`message`가 없는 경우 `code`만 반환). Bearer 토큰 검증에서 거부된 경우 Spring Security가 HTTP 401과 인증 헤더를 반환합니다.
 
 | 상태 | 주요 오류 코드 |
 | --- | --- |

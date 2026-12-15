@@ -63,4 +63,4 @@ SELECT version, description, success FROM flyway_schema_history ORDER BY install
 
 ## API 명세
 
-[이메일 인증 안내](docs/AUTH.md)에서 현재 인증 API, 코드 읽는 순서, 배포 전 남은 작업을 확인할 수 있습니다. [백엔드 API 명세서](docs/API_SPEC.md)에서 후속 회원·온보딩, 개인 기능, 공동체 기능의 설계를 확인할 수 있습니다.
+[이메일 인증 안내](docs/AUTH.md)에서 현재 인증 API, 코드 읽는 순서, 배포 전 남은 작업을 확인할 수 있습니다. [백엔드 API 명세서](docs/API_SPEC.md)에서 회원·온보딩, 기도 기록, 기도 피드·모임·기도방·알림의 전체 구현 API 계약을 확인할 수 있습니다.
