@@ -35,10 +35,16 @@ internal data class PrayerRoom(
     val open: Boolean,
     val mine: Boolean,
     val restricted: Boolean,
+    val liveStartedAt: String? = null,
 )
 
 internal data class LiveRoomMember(val id: String, val userName: String, val name: String?, val mine: Boolean)
-internal data class LiveRoomParticipants(val activeCount: Int, val people: List<LiveRoomMember>)
+internal data class LiveRoomParticipants(
+    val activeCount: Int,
+    val people: List<LiveRoomMember>,
+    val liveStartedAt: String? = null,
+    val serverNow: String? = null,
+)
 internal data class LiveRoomInviteRequest(val accountIds: List<String>)
 internal data class LiveRoomInviteResult(val invited: Int)
 
@@ -270,8 +276,8 @@ internal class PrayerCommunity(
         if (!available) throw FeedFailure(HttpStatus.NOT_FOUND, "참여할 수 있는 기도방이 아니에요.")
         jdbc.update(
             """
-            INSERT INTO prayer_room_presence (room_id, account_id, session_id, expires_at)
-            VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND))
+            INSERT INTO prayer_room_presence (room_id, account_id, session_id, started_at, expires_at)
+            VALUES (?, ?, ?, UTC_TIMESTAMP(6), DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND))
             ON DUPLICATE KEY UPDATE expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND)
             """.trimIndent(), room, viewer, session.toString(),
         )
@@ -280,7 +286,11 @@ internal class PrayerCommunity(
     @Transactional(readOnly = true)
     fun liveParticipants(viewer: Long, room: Long): LiveRoomParticipants {
         val details = roomDetails(viewer, room)
-        if (details.activeCount == 0) return LiveRoomParticipants(0, emptyList())
+        val serverNow = jdbc.queryForObject("SELECT UTC_TIMESTAMP(6)", LocalDateTime::class.java)!!
+            .toInstant(ZoneOffset.UTC).toString()
+        if (details.activeCount == 0) {
+            return LiveRoomParticipants(0, emptyList(), details.liveStartedAt, serverNow)
+        }
         val people = jdbc.query(
             """
             SELECT DISTINCT a.id, a.nickname, a.name
@@ -291,7 +301,7 @@ internal class PrayerCommunity(
                 LiveRoomMember(row.getString(1), row.getString(2), row.getString(3), row.getLong(1) == viewer)
             }, room,
         )
-        return LiveRoomParticipants(details.activeCount, people)
+        return LiveRoomParticipants(details.activeCount, people, details.liveStartedAt, serverNow)
     }
 
     @Transactional
@@ -363,12 +373,26 @@ internal class PrayerCommunity(
             p.expires_at > UTC_TIMESTAMP(6) AND a.withdrawal_requested_at IS NULL
               AND ${roomAccessFor("p.account_id")}
         """
+        private val liveStartedAtSelect = """
+            IF(r.goal_minutes IS NULL AND $roomOpen,
+                COALESCE(
+                    (SELECT MIN(p.started_at)
+                     FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                     WHERE p.room_id = r.id AND p.account_id = r.owner_id AND $activePresence),
+                    IF(r.starts_at IS NOT NULL AND r.starts_at <= UTC_TIMESTAMP(6), r.starts_at, NULL),
+                    (SELECT MIN(p.started_at)
+                     FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                     WHERE p.room_id = r.id AND $activePresence)
+                ),
+                NULL)
+        """
         private val roomSelect = """
             SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, r.restricted,
                 $roomOpen AS room_open, r.owner_id = ? AS mine,
                 IF($roomOpen, (SELECT COUNT(DISTINCT p.account_id)
                  FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
-                 WHERE p.room_id = r.id AND $activePresence), 0) AS active_count
+                 WHERE p.room_id = r.id AND $activePresence), 0) AS active_count,
+                $liveStartedAtSelect AS live_started_at
             FROM prayer_rooms r
         """
         val roomMapper = RowMapper { row, _ ->
@@ -378,6 +402,7 @@ internal class PrayerCommunity(
                 row.getObject("starts_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
                 row.getObject("ends_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
                 row.getInt("active_count"), row.getBoolean("room_open"), row.getBoolean("mine"), row.getBoolean("restricted"),
+                row.getObject("live_started_at", LocalDateTime::class.java)?.toInstant(ZoneOffset.UTC)?.toString(),
             )
         }
     }

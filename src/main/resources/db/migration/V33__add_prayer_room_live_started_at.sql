@@ -1,0 +1,2 @@
+ALTER TABLE prayer_room_presence
+    ADD COLUMN started_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6);
