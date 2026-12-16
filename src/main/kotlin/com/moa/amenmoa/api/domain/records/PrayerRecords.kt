@@ -1,8 +1,9 @@
 package com.moa.amenmoa.api.domain.records
 
 import com.moa.amenmoa.api.domain.feed.FeedFailure
-import com.moa.amenmoa.api.domain.feed.PrayerTopics
 import com.moa.amenmoa.api.domain.feed.PrayerActivity
+import com.moa.amenmoa.api.domain.feed.PrayerNotifications
+import com.moa.amenmoa.api.domain.feed.PrayerTopics
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
@@ -26,7 +27,12 @@ internal data class PrayerRecord(
 )
 
 @Service
-internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics: PrayerTopics, private val activity: PrayerActivity) {
+internal class PrayerRecords(
+    private val jdbc: JdbcTemplate,
+    private val topics: PrayerTopics,
+    private val activity: PrayerActivity,
+    private val notifications: PrayerNotifications,
+) {
     fun list(account: Long): List<PrayerRecord> = jdbc.query(
         """
         SELECT r.entry_id, r.title, r.seconds, r.prayed_at, r.note, r.kind, r.started_at,
@@ -65,12 +71,17 @@ internal class PrayerRecords(private val jdbc: JdbcTemplate, private val topics:
                 throw ResponseStatusException(error.status, error.message)
             }
         }
-        val exists = goal != null && jdbc.query(
+        val exists = (goal != null || topicId != null) && jdbc.query(
             "SELECT 1 FROM prayer_records WHERE account_id = ? AND entry_id = ?",
             { _, _ -> true }, account, record.id,
         ).isNotEmpty()
         jdbc.update(insertRecord, *values)
-        if (goal != null && !exists) activity.recordSaved(account, record.id, goal)
+        if (!exists) {
+            if (goal != null) activity.recordSaved(account, record.id, goal)
+            if (topicId != null && (record.seconds ?: 0) > 0) {
+                notifications.topicTimerFinished(account, topicId, record.id, record.seconds!!)
+            }
+        }
     }
 
     @Transactional
