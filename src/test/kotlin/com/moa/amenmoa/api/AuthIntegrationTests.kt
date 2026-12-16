@@ -511,9 +511,25 @@ class AuthIntegrationTests {
 		assertEquals(topic, items(author)[0].path("targetId").stringValue())
 
 		assertEquals("@activity_reader", items(author)[0].path("preview").stringValue())
+		val finishRecord = mapOf(
+			"id" to "topic-finish-1",
+			"title" to "기도 시작 테스트",
+			"seconds" to 185,
+			"date" to "2026-12-16T10:00:00Z",
+			"note" to "",
+			"kind" to "기도제목",
+			"topicId" to topic.toLong(),
+		)
+		repeat(2) { request("POST", "/prayer-records", 204, finishRecord, reader) }
+		request("POST", "/prayer-records", 204, finishRecord + ("id" to "topic-finish-self"), author)
+		assertEquals(3, items(author).size())
+		assertEquals("TOPIC_TIMER_FINISH", items(author)[0].path("kind").stringValue())
+		assertEquals(topic, items(author)[0].path("targetId").stringValue())
+		assertEquals("@activity_reader", items(author)[0].path("preview").stringValue())
+		assertEquals(185, items(author)[0].path("durationSeconds").intValue())
 		preferences(author, "timerStartAlerts" to false)
 		request("PUT", "$feed/$topic/timer-starts/${UUID.randomUUID()}", 204, token = reader)
-		assertEquals(2, items(author).size())
+		assertEquals(3, items(author).size())
 
 		val heart = mapOf("type" to "HEART")
 		val reaction = "$feed/$topic/reaction"
@@ -521,7 +537,7 @@ class AuthIntegrationTests {
 		repeat(2) { request("PUT", reaction, 200, heart, reader) }
 		request("DELETE", reaction, 200, token = reader)
 		request("PUT", reaction, 200, heart, reader)
-		assertEquals(3, items(author).size())
+		assertEquals(4, items(author).size())
 		val heartAlert = items(author)[0]
 		assertEquals("TOPIC_HEART", heartAlert.path("kind").stringValue())
 		assertEquals(topic, heartAlert.path("targetId").stringValue())
@@ -538,7 +554,7 @@ class AuthIntegrationTests {
 		assertEquals(null, webPush.deliveryContent(pendingHeart)?.encrypted)
 		request("DELETE", subscription, 204, mapOf("endpoint" to endpoint), author)
 		request("PUT", reaction, 200, heart, other)
-		assertEquals(3, items(author).size())
+		assertEquals(4, items(author).size())
 
 		val comment = request("POST", "$feed/$topic/comments", 201, mapOf(
 			"requestId" to UUID.randomUUID().toString(), "body" to "기도 댓글 미리보기",

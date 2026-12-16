@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_HEART, PRAYER_GOAL }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -39,6 +39,7 @@ internal data class PrayerNotification(
     val previewEnabled: Boolean,
     val preview: String?,
     val commentId: String?,
+    val durationSeconds: Int? = null,
 )
 
 internal data class PrayerNotificationPage(val items: List<PrayerNotification>, val nextBefore: String?)
@@ -56,7 +57,14 @@ internal class PrayerNotifications(
                 COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname) AS target_title,
                 n.created_at, n.read_at IS NOT NULL AS is_read, n.comment_id,
                 COALESCE(pref.notification_previews, TRUE) AS preview_enabled,
-                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(CAST(goal_event.goal_minutes AS CHAR), CONCAT('@', COALESCE(heart_actor.nickname, timer_actor.nickname, room_inviter.nickname)), LEFT(c.body, 180)) END AS preview_text
+                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN COALESCE(
+                    CAST(goal_event.goal_minutes AS CHAR),
+                    ${actorLabel("timer_actor")},
+                    ${actorLabel("finish_actor")},
+                    CONCAT('@', COALESCE(heart_actor.nickname, room_inviter.nickname)),
+                    LEFT(c.body, 180)
+                ) END AS preview_text,
+                CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN finish_event.seconds END AS duration_seconds
             FROM prayer_notifications n
             $visibleTargets
             LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
@@ -71,6 +79,7 @@ internal class PrayerNotifications(
                     row.getObject("created_at", LocalDateTime::class.java).toInstant(ZoneOffset.UTC).toString(),
                     row.getBoolean("is_read"), row.getBoolean("preview_enabled"),
                     row.getString("preview_text"), row.getString("comment_id"),
+                    row.getObject("duration_seconds", Int::class.javaObjectType),
                 )
             }, account, before ?: Long.MAX_VALUE, id, id, pageSize + 1,
         )
@@ -247,6 +256,38 @@ internal class PrayerNotifications(
         queueDelivery(recipient, NotificationKind.TOPIC_TIMER_START, event)
     }
 
+    fun topicTimerFinished(actor: Long, topic: Long, entryId: String, seconds: Int) {
+        if (seconds <= 0) return
+        val inserted = jdbc.update(
+            """
+            INSERT IGNORE INTO prayer_topic_timer_finishes (actor_id, topic_id, entry_id, seconds)
+            SELECT actor.id, t.id, ?, ? FROM prayer_feed_topics t
+            JOIN accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
+            JOIN accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
+            LEFT JOIN prayer_notification_preferences p ON p.account_id = actor.id
+            LEFT JOIN prayer_notification_preferences receiver ON receiver.account_id = author.id
+            WHERE t.id = ? AND author.id <> actor.id AND COALESCE(p.share_prayer_start, TRUE)
+              AND COALESCE(receiver.timer_start_alerts, TRUE)
+            """.trimIndent(), entryId, seconds, actor, topic,
+        )
+        if (inserted == 0) return
+        val (event, recipient) = jdbc.queryForObject(
+            """
+            SELECT finish_event.id, t.author_id FROM prayer_topic_timer_finishes finish_event
+            JOIN prayer_feed_topics t ON t.id = finish_event.topic_id
+            WHERE finish_event.actor_id = ? AND finish_event.entry_id = ?
+            """.trimIndent(),
+            { row, _ -> row.getLong(1) to row.getLong(2) }, actor, entryId,
+        )
+        jdbc.update(
+            """
+            INSERT INTO prayer_notifications (account_id, kind, target_id, topic_id, timer_finish_id, created_at)
+            VALUES (?, 'TOPIC_TIMER_FINISH', ?, ?, ?, UTC_TIMESTAMP(6))
+            """.trimIndent(), recipient, event, topic, event,
+        )
+        queueDelivery(recipient, NotificationKind.TOPIC_TIMER_FINISH, event)
+    }
+
     fun mentionAdded(account: Long, topic: Long) {
         jdbc.update(
             """
@@ -381,6 +422,8 @@ internal class PrayerNotifications(
 
     companion object {
         private const val pageSize = 25
+        fun actorLabel(alias: String) =
+            "IF($alias.nickname IS NULL, NULL, IF(NULLIF(TRIM($alias.name), '') IS NOT NULL, CONCAT(TRIM($alias.name), ' (@', $alias.nickname, ')'), CONCAT('@', $alias.nickname)))"
         const val previewMode = """
             CASE WHEN NOT COALESCE(p.push_previews, TRUE) THEN 'HIDDEN'
                 WHEN p.push_preview_mode = 'TITLE' THEN 'TITLE'
@@ -396,6 +439,7 @@ internal class PrayerNotifications(
                 WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
                 WHEN 'FOLLOW' THEN COALESCE(p.follow_alerts, TRUE)
                 WHEN 'TOPIC_TIMER_START' THEN COALESCE(p.timer_start_alerts, TRUE)
+                WHEN 'TOPIC_TIMER_FINISH' THEN COALESCE(p.timer_start_alerts, TRUE)
                 WHEN 'PRAYER_GOAL' THEN TRUE
                 WHEN 'TOPIC_HEART' THEN COALESCE(p.heart_alerts, TRUE)
                 ELSE COALESCE(p.comments, TRUE)
@@ -412,13 +456,16 @@ internal class PrayerNotifications(
             LEFT JOIN accounts follower ON follower.id = n.follower_id AND follower.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_timer_starts started_event ON started_event.id = n.timer_start_id AND started_event.actor_shared
             LEFT JOIN accounts timer_actor ON timer_actor.id = started_event.actor_id AND timer_actor.withdrawal_requested_at IS NULL
+            LEFT JOIN prayer_topic_timer_finishes finish_event ON finish_event.id = n.timer_finish_id
+            LEFT JOIN accounts finish_actor ON finish_actor.id = finish_event.actor_id AND finish_actor.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_heart_events heart_event ON heart_event.id = n.heart_event_id
             LEFT JOIN accounts heart_actor ON heart_actor.id = heart_event.actor_id AND heart_actor.withdrawal_requested_at IS NULL
         """
         val visible = """
             (g.id IS NOT NULL)
             OR (t.id IS NOT NULL AND (${PrayerTopics.accessFor("n.account_id")})
-                AND (n.kind <> 'TOPIC_HEART' OR heart_actor.nickname IS NOT NULL))
+                AND (n.kind <> 'TOPIC_HEART' OR heart_actor.nickname IS NOT NULL)
+                AND (n.kind <> 'TOPIC_TIMER_FINISH' OR finish_actor.nickname IS NOT NULL))
             OR (r.id IS NOT NULL AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
             OR dg.id IS NOT NULL
             OR (goal_actor.id IS NOT NULL AND EXISTS (
