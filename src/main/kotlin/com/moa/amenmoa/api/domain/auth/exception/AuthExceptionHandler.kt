@@ -1,11 +1,16 @@
 package com.moa.amenmoa.api.domain.auth.exception
 
-import com.moa.amenmoa.api.domain.auth.controller.AuthController
 import com.moa.amenmoa.api.domain.auth.controller.AccountProfileController
+import com.moa.amenmoa.api.domain.auth.controller.AuthController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
-import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
 import com.moa.amenmoa.api.domain.auth.controller.SupabasePasswordLoginController
+import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import com.moa.amenmoa.api.domain.feed.PrayerFeedCommunityController
 import com.moa.amenmoa.api.domain.feed.PrayerFeedController
+import com.moa.amenmoa.api.domain.feed.PrayerFeedMemberController
+import com.moa.amenmoa.api.domain.feed.PrayerFeedNotificationController
+import com.moa.amenmoa.api.domain.feed.defaultErrorCode
 import com.moa.amenmoa.api.domain.records.PrayerRecordsController
 import com.moa.amenmoa.api.global.response.ErrorResponse
 import org.springframework.dao.QueryTimeoutException
@@ -15,11 +20,15 @@ import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.server.ResponseStatusException
 
 @RestControllerAdvice(
     assignableTypes = [
         AuthController::class,
         PrayerFeedController::class,
+        PrayerFeedMemberController::class,
+        PrayerFeedCommunityController::class,
+        PrayerFeedNotificationController::class,
         PrayerRecordsController::class,
         AccountProfileController::class,
         SupabaseAccountController::class,
@@ -47,21 +56,33 @@ class AuthExceptionHandler {
             AccountFailure.SUPABASE_LOGIN_UNAVAILABLE,
             AccountFailure.SPRING_PASSWORD_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE
         }
-        return error(status, exception.failure.name)
+        return error(status, exception.failure.name, exception.failure.defaultMessage)
+    }
+
+    @ExceptionHandler(FeedFailure::class)
+    fun feedError(exception: FeedFailure): ResponseEntity<ErrorResponse> =
+        error(exception.status, exception.code, exception.message)
+
+    @ExceptionHandler(ResponseStatusException::class)
+    fun responseStatus(exception: ResponseStatusException): ResponseEntity<ErrorResponse> {
+        val status = HttpStatus.resolve(exception.statusCode.value()) ?: HttpStatus.INTERNAL_SERVER_ERROR
+        return ResponseEntity.status(exception.statusCode)
+            .headers(exception.headers)
+            .body(ErrorResponse(defaultErrorCode(status), exception.reason))
     }
 
     @ExceptionHandler(InvalidRefreshTokenException::class)
     fun invalidRefreshToken(): ResponseEntity<ErrorResponse> =
-        error(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN")
+        error(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN", "다시 로그인해 주세요.")
 
     @ExceptionHandler(HttpMessageNotReadableException::class)
     fun invalidRequest(): ResponseEntity<ErrorResponse> =
-        error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST")
+        error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청 형식을 확인해 주세요.")
 
     @ExceptionHandler(RedisConnectionFailureException::class, QueryTimeoutException::class)
     fun temporarilyUnavailable(): ResponseEntity<ErrorResponse> =
-        error(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_TEMPORARILY_UNAVAILABLE")
+        error(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_TEMPORARILY_UNAVAILABLE", "일시적인 서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.")
 
-    private fun error(status: HttpStatus, code: String): ResponseEntity<ErrorResponse> =
-        ResponseEntity.status(status).body(ErrorResponse(code))
+    private fun error(status: HttpStatus, code: String, message: String? = null): ResponseEntity<ErrorResponse> =
+        ResponseEntity.status(status).body(ErrorResponse(code, message))
 }
