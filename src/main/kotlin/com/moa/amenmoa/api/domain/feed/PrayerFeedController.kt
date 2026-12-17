@@ -132,7 +132,7 @@ internal class PrayerFeedController(
 }
 
 internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED, LIKED }
-internal enum class TopicVisibility { PRIVATE, FOLLOWERS, GROUP, PUBLIC }
+internal enum class TopicVisibility { PRIVATE, FOLLOWERS, FRIENDS, GROUP, PUBLIC }
 internal data class NewReaction(val type: String)
 internal data class NewComment(val requestId: UUID, val body: String, val parentId: Long? = null)
 internal data class NewTopic(
@@ -141,6 +141,7 @@ internal data class NewTopic(
     val body: String = "",
     val visibility: TopicVisibility,
     val groupId: Long? = null,
+    val recipientIds: List<Long> = emptyList(),
     val tags: List<String> = emptyList(),
 )
 
@@ -150,11 +151,13 @@ internal data class TopicEdit(
     val tags: List<String> = emptyList(),
     val visibility: TopicVisibility? = null,
     val groupId: Long? = null,
+    val recipientIds: List<Long>? = null,
 )
 
 internal data class TopicSettings(
     val visibility: TopicVisibility? = null,
     val groupId: Long? = null,
+    val recipientIds: List<Long>? = null,
     val hideLikeCount: Boolean? = null,
     val hideShareCount: Boolean? = null,
     val commentsEnabled: Boolean? = null,

@@ -42,6 +42,7 @@ internal data class FeedTopic(
     val hideLikeCount: Boolean = false,
     val hideShareCount: Boolean = false,
     val commentsEnabled: Boolean = true,
+    val recipients: Map<String, String> = emptyMap(),
 )
 
 @Repository
@@ -49,7 +50,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
     fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage {
         val scope = when (source) {
             FeedSource.ALL -> accessFor(viewer)
-            FeedSource.FOLLOWING -> followerAccess(viewer)
+            FeedSource.FOLLOWING -> "(${followerAccess(viewer)}) OR (${friendAccess(viewer)})"
             FeedSource.GROUPS -> groupAccess(viewer)
             FeedSource.MINE -> "t.author_id = $viewer"
             FeedSource.SAVED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_bookmarks")}"
@@ -62,7 +63,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
 
     fun memberTopics(account: Long, author: Long, before: Long?): FeedPage =
         if (account == author) page(account, before, "t.author_id = ?", author)
-        else page(account, before, "t.author_id = ? AND t.visibility = 'FOLLOWERS' AND (${accessFor(viewer)})", author)
+        else page(account, before, "t.author_id = ? AND t.visibility IN ('FOLLOWERS', 'FRIENDS') AND (${accessFor(viewer)})", author)
 
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage =
         page(account, before, "t.group_id = ? AND ${groupAccess(viewer)}", group)
@@ -176,6 +177,10 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 "SELECT 1 FROM prayer_follows WHERE follower_id = ? AND followed_id = ? FOR SHARE",
                 { _, _ -> true }, account, topic.author,
             ).isNotEmpty()
+            TopicVisibility.FRIENDS -> jdbc.query(
+                "SELECT 1 FROM prayer_topic_recipients WHERE topic_id = ? AND account_id = ? FOR SHARE",
+                { _, _ -> true }, id, account,
+            ).isNotEmpty()
             TopicVisibility.GROUP -> jdbc.query(
                 "SELECT 1 FROM prayer_group_members WHERE account_id = ? AND group_id = ? FOR SHARE",
                 { _, _ -> true }, account, topic.group,
@@ -196,6 +201,26 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             "SELECT topic_id, tag_label FROM prayer_topic_tags WHERE topic_id IN ($placeholders) ORDER BY position",
             { row, _ -> row.getString("topic_id") to row.getString("tag_label") }, *ids,
         ).groupBy({ it.first }, { it.second })
+        val ownedFriendTopicIds = rows
+            .filter { it.mine && it.visibility == TopicVisibility.FRIENDS }
+            .map { it.id.toLong() }
+            .toTypedArray()
+        val recipients = if (ownedFriendTopicIds.isEmpty()) {
+            emptyMap()
+        } else {
+            val recipientPlaceholders = ownedFriendTopicIds.joinToString(", ") { "?" }
+            jdbc.query(
+                """
+                SELECT r.topic_id, a.id, a.nickname
+                FROM prayer_topic_recipients r
+                JOIN accounts a ON a.id = r.account_id
+                WHERE r.topic_id IN ($recipientPlaceholders) AND a.withdrawal_requested_at IS NULL
+                ORDER BY a.nickname, a.id
+                """.trimIndent(),
+                { row, _ -> row.getString("topic_id") to (row.getString("id") to row.getString("nickname")) },
+                *ownedFriendTopicIds,
+            ).groupBy({ it.first }, { it.second }).mapValues { (_, entries) -> entries.toMap() }
+        }
         val followedHearts = jdbc.query(
             """
             SELECT * FROM (
@@ -237,6 +262,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 followedHearts = if (topic.hideLikeCount) emptyList() else followedHearts[topic.id].orEmpty(),
                 prayerParticipantCount = prayer?.first ?: 0,
                 prayerSeconds = prayer?.second ?: 0,
+                recipients = recipients[topic.id].orEmpty(),
             )
         }
     }
@@ -263,6 +289,12 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             ))
         """.trimIndent()
 
+        fun friendAccess(account: String) = """
+            (t.visibility = 'FRIENDS' AND EXISTS (
+                SELECT 1 FROM prayer_topic_recipients r WHERE r.topic_id = t.id AND r.account_id = $account
+            ))
+        """.trimIndent()
+
         fun groupAccess(account: String) = """
             (t.visibility = 'GROUP' AND EXISTS (
                 SELECT 1 FROM prayer_group_members m WHERE m.account_id = $account AND m.group_id = t.group_id
@@ -270,7 +302,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         """.trimIndent()
 
         fun accessFor(account: String) =
-            "t.author_id = $account OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${groupAccess(account)}"
+            "t.author_id = $account OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${friendAccess(account)} OR ${groupAccess(account)}"
 
         fun hasInteraction(table: String, condition: String = "") =
             "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer $condition)"

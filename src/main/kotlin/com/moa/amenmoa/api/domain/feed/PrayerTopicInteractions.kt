@@ -58,8 +58,8 @@ internal class PrayerTopicInteractions(
     @Transactional
     fun repost(account: Long, id: Long, enabled: Boolean): FeedTopic {
         val visibility = topics.requireVisible(account, id)
-        if (enabled && visibility == TopicVisibility.PRIVATE) {
-            throw FeedFailure(HttpStatus.FORBIDDEN, "나만 보는 기도제목은 리포스트할 수 없어요.")
+        if (enabled && (visibility == TopicVisibility.PRIVATE || visibility == TopicVisibility.FRIENDS)) {
+            throw FeedFailure(HttpStatus.FORBIDDEN, "비공개 또는 지정한 친구만 보는 기도제목은 리포스트할 수 없어요.")
         }
         updateTopicLink(TopicLink.REPOST, account, id, enabled)
         return topics.byId(account, id)
