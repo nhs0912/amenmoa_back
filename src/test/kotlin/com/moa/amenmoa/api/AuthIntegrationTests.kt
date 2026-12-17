@@ -893,6 +893,55 @@ class AuthIntegrationTests {
 		assertFalse(recommendations().any { it.path("id").stringValue() == id })
 	}
 
+	@Test
+	fun selectedFriendsVisibilityRestrictsTopicToChosenRecipients() {
+		fun user(nickname: String): Pair<String, Long> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "friends-visibility-pass")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			val id = request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue().toLong()
+			return token to id
+		}
+
+		val (author, authorId) = user("friends-author")
+		val (chosen, chosenId) = user("friends-chosen")
+		val (otherFollower, _) = user("friends-other")
+		val feed = "/prayer-feed"
+		request("PUT", "$feed/members/$authorId/follow", 200, token = otherFollower)
+
+		request("POST", feed, 400, mapOf(
+			"requestId" to UUID.randomUUID().toString(),
+			"title" to "빈 친구 목록",
+			"visibility" to "FRIENDS",
+			"recipientIds" to emptyList<Long>(),
+		), author)
+
+		val created = request("POST", feed, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(),
+			"title" to "지정 친구 기도제목",
+			"body" to "가까운 친구에게만 나누는 기도",
+			"visibility" to "FRIENDS",
+			"recipientIds" to listOf(chosenId),
+		), author).json()
+		val topicId = created.path("id").stringValue()
+		assertEquals("FRIENDS", created.path("visibility").stringValue())
+		assertEquals("friends-chosen", created.path("recipients").path(chosenId.toString()).stringValue())
+
+		val chosenView = request("GET", "$feed/$topicId", 200, token = chosen).json()
+		assertEquals("지정 친구 기도제목", chosenView.path("title").stringValue())
+		assertTrue(chosenView.path("recipients").isEmpty)
+		assertTrue(request("GET", "$feed?source=ALL", 200, token = chosen).json().path("items")
+			.any { it.path("id").stringValue() == topicId })
+		request("PUT", "$feed/$topicId/repost", 403, token = chosen)
+
+		request("GET", "$feed/$topicId", 404, token = otherFollower)
+		assertFalse(request("GET", "$feed?source=ALL", 200, token = otherFollower).json().path("items")
+			.any { it.path("id").stringValue() == topicId })
+
+		request("PUT", "$feed/$topicId/settings", 200, mapOf("visibility" to "PRIVATE"), author)
+		request("GET", "$feed/$topicId", 404, token = chosen)
+	}
+
 	private fun isAvailable(field: String, value: String): Boolean =
 		request("POST", if (field == "email") "/auth/email-availability" else "/users/nickname-availability",
 			200, mapOf(field to value)).json().path("available").asBoolean()

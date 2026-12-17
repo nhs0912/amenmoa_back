@@ -73,7 +73,7 @@ internal class PrayerFeed(
         val title = requiredText(post.title, 120, "기도제목은 1~120자로 입력해 주세요.")
         val body = normalizedBody(post.body)
         val tags = normalizedTags(post.tags)
-        validateAudience(account, post.visibility, post.groupId)
+        val recipients = validateAudience(account, post.visibility, post.groupId, post.recipientIds)
         jdbc.update(
             """
             UPDATE prayer_feed_topics
@@ -83,6 +83,7 @@ internal class PrayerFeed(
             """.trimIndent(),
             title, body, post.visibility?.name, post.visibility?.name, post.groupId, id,
         )
+        if (post.visibility != null) syncRecipients(id, post.visibility, recipients)
         jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
         insertTags(id, tags)
         mentions.sync(account, id, title, body, tags.values)
@@ -92,7 +93,7 @@ internal class PrayerFeed(
     @Transactional
     fun updateSettings(account: Long, id: Long, settings: TopicSettings): FeedTopic {
         topics.requireOwner(account, id)
-        validateAudience(account, settings.visibility, settings.groupId)
+        val recipients = validateAudience(account, settings.visibility, settings.groupId, settings.recipientIds)
         jdbc.update(
             """
             UPDATE prayer_feed_topics
@@ -106,6 +107,7 @@ internal class PrayerFeed(
             settings.visibility?.name, settings.visibility?.name, settings.groupId,
             settings.hideLikeCount, settings.hideShareCount, settings.commentsEnabled, id,
         )
+        if (settings.visibility != null) syncRecipients(id, settings.visibility, recipients)
         return topics.byId(account, id).also { topic ->
             if (settings.visibility != null) mentions.sync(account, id, topic.title, topic.body, topic.tags)
         }
@@ -135,7 +137,7 @@ internal class PrayerFeed(
         val body = normalizedBody(post.body)
         topics.byRequest(account, key)?.let { return it }
         val tags = normalizedTags(post.tags)
-        validateAudience(account, post.visibility, post.groupId)
+        val recipients = validateAudience(account, post.visibility, post.groupId, post.recipientIds)
         try {
             jdbc.update(
                 """
@@ -148,20 +150,52 @@ internal class PrayerFeed(
             return checkNotNull(topics.byRequest(account, key))
         }
         val topic = checkNotNull(topics.byRequest(account, key))
-        insertTags(topic.id.toLong(), tags)
-        mentions.sync(account, topic.id.toLong(), title, body, tags.values)
-        return topic.copy(tags = tags.values.toList())
+        val topicId = topic.id.toLong()
+        syncRecipients(topicId, post.visibility, recipients)
+        insertTags(topicId, tags)
+        mentions.sync(account, topicId, title, body, tags.values)
+        return topics.byId(account, topicId)
     }
 
-    private fun validateAudience(account: Long, visibility: TopicVisibility?, groupId: Long?) {
+    private fun validateAudience(
+        account: Long,
+        visibility: TopicVisibility?,
+        groupId: Long?,
+        recipientIds: List<Long>? = null,
+    ): Set<Long> {
         if (visibility == TopicVisibility.GROUP) {
             val group = groupId ?: invalid("공유할 모임을 골라 주세요.")
             if (!isGroupMember(account, group, lock = true)) {
                 throw FeedFailure(HttpStatus.FORBIDDEN, "가입한 모임에만 공유할 수 있어요.")
             }
-        } else if (groupId != null) {
+            return emptySet()
+        }
+        if (groupId != null) {
             invalid("모임 공유를 선택해 주세요.")
         }
+        if (visibility == TopicVisibility.FRIENDS) {
+            val recipients = (recipientIds ?: emptyList()).filter { it > 0 && it != account }.toSortedSet()
+            if (recipients.isEmpty()) invalid("공개할 친구를 1명 이상 선택해 주세요.")
+            if (recipients.size > 50) invalid("공개할 친구는 최대 50명까지 선택할 수 있어요.")
+            return recipients
+        }
+        return emptySet()
+    }
+
+    private fun syncRecipients(topicId: Long, visibility: TopicVisibility, recipients: Set<Long>) {
+        jdbc.update("DELETE FROM prayer_topic_recipients WHERE topic_id = ?", topicId)
+        if (visibility != TopicVisibility.FRIENDS) return
+        var inserted = 0
+        for (recipient in recipients) {
+            inserted += jdbc.update(
+                """
+                INSERT IGNORE INTO prayer_topic_recipients (topic_id, account_id)
+                SELECT ?, id FROM accounts WHERE id = ? AND withdrawal_requested_at IS NULL
+                """.trimIndent(),
+                topicId, recipient,
+            )
+        }
+        if (inserted == 0) invalid("공개할 친구를 1명 이상 선택해 주세요.")
     }
 
     private fun isGroupMember(account: Long, group: Long, lock: Boolean = false): Boolean {
