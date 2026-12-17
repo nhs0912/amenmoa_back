@@ -160,6 +160,25 @@ class SupabaseAuthIntegrationTests {
     }
 
     @Test
+    fun `preferred language is saved per account and rejects unsupported codes`() {
+        val subject = UUID.randomUUID()
+        val token = accessToken(subject, "lang@example.test", providers = listOf("google"))
+
+        val initial = json.readTree(request("GET", "/me", token).body()).path("preferredLanguage")
+        assertTrue(initial.isNull || initial.isMissingNode)
+
+        val invalid = request("PUT", "/me/language", token, """{"language":"fr"}""")
+        assertEquals(400, invalid.statusCode())
+
+        val updated = request("PUT", "/me/language", token, """{"language":"JA"}""")
+        assertEquals(200, updated.statusCode())
+        assertEquals("ja", json.readTree(updated.body()).path("language").stringValue())
+
+        val reloaded = json.readTree(request("GET", "/me", token).body()).path("preferredLanguage")
+        assertEquals("ja", reloaded.stringValue())
+    }
+
+    @Test
     fun `contact link only verifies for its owner once`() {
         val owner = accessToken(UUID.randomUUID(), "", providers = listOf("kakao"))
         val other = accessToken(UUID.randomUUID(), "", providers = listOf("kakao"))

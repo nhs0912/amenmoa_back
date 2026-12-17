@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 
 internal data class ProfileRequest(val userName: String, val name: String)
+internal data class LanguageRequest(val language: String)
 
 @RestController
 internal class AccountProfileController(
@@ -31,11 +32,7 @@ internal class AccountProfileController(
     fun update(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ProfileRequest): ProfileRequest {
         val userName = normalizeNickname(request.userName)
         val name = normalizeProfileName(request.name)
-        val id = when (auth.mode) {
-            AuthMode.SUPABASE -> supabaseAccounts.getObject().resolve(jwt).id
-            AuthMode.SPRING -> jwt.subject?.toLongOrNull()
-                ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
-        }
+        val id = resolveAccountId(jwt)
         val changed = try {
             jdbc.update(
                 "UPDATE accounts SET nickname = ?, nickname_key = ?, name = ? WHERE id = ?",
@@ -48,5 +45,32 @@ internal class AccountProfileController(
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
         }
         return ProfileRequest(userName.display, name)
+    }
+
+    @PutMapping("$CURRENT_ACCOUNT_PATH/language")
+    fun updateLanguage(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: LanguageRequest): LanguageRequest {
+        val normalized = request.language.trim().lowercase()
+        if (normalized !in SUPPORTED_LANGUAGES) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported language")
+        }
+        val id = resolveAccountId(jwt)
+        val changed = jdbc.update(
+            "UPDATE accounts SET preferred_language = ? WHERE id = ?",
+            normalized, id,
+        )
+        if (changed == 0 && jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE id = ?", Int::class.java, id) == 0) {
+            throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
+        }
+        return LanguageRequest(normalized)
+    }
+
+    private fun resolveAccountId(jwt: Jwt): Long = when (auth.mode) {
+        AuthMode.SUPABASE -> supabaseAccounts.getObject().resolve(jwt).id
+        AuthMode.SPRING -> jwt.subject?.toLongOrNull()
+            ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
+    }
+
+    private companion object {
+        val SUPPORTED_LANGUAGES = setOf("ko", "en", "ja")
     }
 }

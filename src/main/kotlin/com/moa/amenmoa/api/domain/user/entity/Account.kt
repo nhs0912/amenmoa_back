@@ -36,6 +36,9 @@ class Account(
     @Column(name = "contact_email", length = 254)
     val contactEmail: String? = null,
 
+    @Column(name = "preferred_language", length = 8)
+    val preferredLanguage: String? = null,
+
     @Column(name = "withdrawal_requested_at")
     val withdrawalRequestedAt: Instant? = null,
 

@@ -102,6 +102,7 @@ internal class AuthSecurityConfiguration {
             registerCorsConfiguration("$CONTACT_EMAIL_PATH/verify", localAccountCors("POST"))
             registerCorsConfiguration(ACCOUNT_WITHDRAWAL_PATH, localAccountCors("POST"))
             registerCorsConfiguration("$CURRENT_ACCOUNT_PATH/profile", localAccountCors("PUT"))
+            registerCorsConfiguration("$CURRENT_ACCOUNT_PATH/language", localAccountCors("PUT"))
             registerCorsConfiguration(NICKNAME_AVAILABILITY_PATH, localAccountCors("POST"))
             registerCorsConfiguration(SPRING_PASSWORD_PATH, localAccountCors("PUT"))
             registerCorsConfiguration(SUPABASE_PASSWORD_LOGIN_PATH, localAccountCors("POST"))

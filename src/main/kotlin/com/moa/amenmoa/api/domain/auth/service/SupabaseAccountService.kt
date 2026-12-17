@@ -103,6 +103,7 @@ class SupabaseAccountService internal constructor(
             nicknameRegistered = account.nicknameKey != null || adopted != null,
             name = account.name,
             contactEmail = account.contactEmail,
+            preferredLanguage = account.preferredLanguage,
         )
     }
 

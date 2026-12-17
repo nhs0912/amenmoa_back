@@ -71,7 +71,14 @@ class AuthController(private val accounts: AccountService, private val tokens: A
 
     // Account의 확장 함수로 응답에 공개할 필드를 명시한다.
     private fun Account.toResponse() =
-        AccountResponse(id = id, email = email, nickname = nickname, supabaseUserId = supabaseUserId, name = name)
+        AccountResponse(
+            id = id,
+            email = email,
+            nickname = nickname,
+            supabaseUserId = supabaseUserId,
+            name = name,
+            preferredLanguage = preferredLanguage,
+        )
 
     private fun tokenResponse(body: TokenResponse): ResponseEntity<TokenResponse> =
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body)

@@ -8,4 +8,5 @@ data class AccountResponse(
     val nicknameRegistered: Boolean = true,
     val name: String? = null,
     val contactEmail: String? = null,
+    val preferredLanguage: String? = null,
 )
