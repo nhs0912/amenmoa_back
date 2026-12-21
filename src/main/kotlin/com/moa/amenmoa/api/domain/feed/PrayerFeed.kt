@@ -16,7 +16,7 @@ import java.util.UUID
 
 internal data class FollowedPerson(val id: String, val nickname: String)
 internal data class GroupMember(val id: String, val nickname: String?, val name: String?, val owner: Boolean, val mine: Boolean)
-internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true)
+internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true, val canDelete: Boolean = false)
 internal data class FeedMember(
     val id: String,
     val userName: String,
@@ -115,15 +115,12 @@ internal class PrayerFeed(
 
     @Transactional
     fun delete(account: Long, id: Long) {
+        topics.requireReadable(account, id)
         val removed = jdbc.update(
             """
             DELETE t FROM prayer_feed_topics t LEFT JOIN prayer_groups g ON g.id = t.group_id
-            WHERE t.id = ? AND (t.author_id = ? OR (t.visibility = 'GROUP' AND (
-                g.owner_id = ? OR EXISTS (
-                    SELECT 1 FROM accounts a JOIN prayer_group_members m ON m.account_id = a.id
-                    WHERE a.id = ? AND a.role = 'ADMIN' AND m.group_id = g.id
-                )
-            )))
+            WHERE t.id = ? AND (t.author_id = ? OR (t.visibility = 'GROUP' AND g.owner_id = ?)
+                OR EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN'))
             """.trimIndent(),
             id, account, account, account,
         )
@@ -350,9 +347,35 @@ internal class PrayerFeed(
         LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
     """.trimIndent()
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    fun markRead(account: Long, id: Long): Map<String, Long> {
+        topics.requireReadable(account, id)
+        jdbc.update(
+            """
+            INSERT INTO prayer_topic_readers (topic_id, account_id)
+            SELECT t.id, ? FROM prayer_feed_topics t WHERE t.id = ? AND t.author_id <> ?
+            ON DUPLICATE KEY UPDATE account_id = ?
+            """.trimIndent(),
+            account, id, account, account,
+        )
+        return mapOf("readerCount" to jdbc.queryForObject(
+            "SELECT COUNT(*) FROM prayer_topic_readers WHERE topic_id = ?", Long::class.java, id,
+        )!!)
+    }
+
+    @Transactional
+    fun deleteGroup(account: Long, group: Long) {
+        val removed = jdbc.update(
+            "DELETE FROM prayer_groups WHERE id = ? AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN')",
+            group, account,
+        )
+        if (removed == 0) throw FeedFailure(HttpStatus.NOT_FOUND, "모임을 찾을 수 없어요.")
+    }
+
     fun groups(account: Long): List<FeedGroup> = jdbc.query(
         """
-        SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.short_code, NULL) AS invite_code, g.is_public
+        SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.short_code, NULL) AS invite_code, g.is_public,
+            EXISTS (SELECT 1 FROM accounts WHERE id = m.account_id AND role = 'ADMIN') AS can_delete
         FROM prayer_group_members m JOIN prayer_groups g ON g.id = m.group_id
         WHERE m.account_id = ? ORDER BY g.name, g.id
         """.trimIndent(),
@@ -405,7 +428,7 @@ internal class PrayerFeed(
                 account, name, invite, shortCode, key, request.public,
             )
             val group = jdbc.query(
-                "SELECT id, name, short_code AS invite_code, is_public FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
+                "SELECT id, name, short_code AS invite_code, is_public, (SELECT role = 'ADMIN' FROM accounts WHERE id = owner_id) AS can_delete FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
                 groupMapper, account, key,
             ).firstOrNull()
             if (group != null) {
@@ -503,7 +526,7 @@ internal class PrayerFeed(
         val mentionTag = Regex("""@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*""")
         val tagCharacters = Regex("[\\p{L}\\p{M}\\p{N}_-]+")
         val groupMapper = RowMapper { row, _ ->
-            FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"), row.getBoolean("is_public"))
+            FeedGroup(row.getString("id"), row.getString("name"), row.getString("invite_code"), row.getBoolean("is_public"), canDelete = row.getBoolean("can_delete"))
         }
     }
 }

@@ -58,14 +58,16 @@ internal class PrayerCommunity(
 ) {
     fun publicGroups(viewer: Long): List<FeedGroup> = jdbc.query(
         """
-        SELECT g.id, g.name FROM prayer_groups g
+        SELECT g.id, g.name, EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN') AS can_delete
+        FROM prayer_groups g
         WHERE g.is_public AND NOT EXISTS (
             SELECT 1 FROM prayer_group_members m WHERE m.group_id = g.id AND m.account_id = ?
         )
         ORDER BY g.id DESC LIMIT 50
         """.trimIndent(),
-        { row, _ -> FeedGroup(row.getString("id"), row.getString("name"), null, public = true, joined = false) },
-        viewer,
+        { row, _ -> FeedGroup(row.getString("id"), row.getString("name"), null, public = true, joined = false,
+            canDelete = row.getBoolean("can_delete")) },
+        viewer, viewer,
     )
 
     @Transactional

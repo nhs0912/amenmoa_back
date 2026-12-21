@@ -259,6 +259,12 @@ class AuthIntegrationTests {
 		val publicAgain = request("PUT", target, 200, edit + ("visibility" to "PUBLIC"), author).json()
 		assertTrue(publicAgain.path("groupId").isNull)
 		request("GET", target, 200, token = outsider)
+		request("DELETE", "$path/groups/$groupId", 404, token = follower)
+		request("DELETE", target, 404, token = follower)
+		jdbc.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", successor.toLong())
+		assertTrue(request("GET", target, 200, token = follower).json().path("canDelete").asBoolean())
+		request("DELETE", target, 204, token = follower)
+		request("DELETE", "$path/groups/$groupId", 204, token = follower)
 	}
 
 	@Test
@@ -811,6 +817,11 @@ class AuthIntegrationTests {
 		request("GET", "$target/prayer-participants", 404, token = other)
 		request("POST", records, 404, entry("hidden-topic", 60), other)
 		request("POST", "/prayer-feed/following", 204, mapOf("nickname" to "참여기도제목주인"), participant)
+		request("PUT", "$target/read", 404, token = other)
+		assertEquals(0L, request("PUT", "$target/read", 200, token = author).json().path("readerCount").longValue())
+		repeat(2) {
+			assertEquals(1L, request("PUT", "$target/read", 200, token = participant).json().path("readerCount").longValue())
+		}
 		val startedAt = "2026-12-09T01:57:23Z"
 		repeat(2) { request("POST", records, 204, entry("linked-first", 75) + ("startedAt" to startedAt), participant) }
 		val ownRecords = request("GET", records, 200, token = participant).json()

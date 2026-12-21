@@ -42,6 +42,7 @@ internal data class FeedTopic(
     val hideLikeCount: Boolean = false,
     val hideShareCount: Boolean = false,
     val commentsEnabled: Boolean = true,
+    val readerCount: Long = 0,
     val recipients: Map<String, String> = emptyMap(),
 )
 
@@ -311,10 +312,9 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             SELECT t.id, t.title, t.body, t.visibility, t.created_at, t.author_id, t.group_id, a.nickname, a.name, a.avatar_version, g.name AS group_name,
                 t.hide_like_count, t.hide_share_count, t.comments_enabled,
                 t.author_id = $viewer AS mine,
-                (t.author_id = $viewer OR (t.visibility = 'GROUP' AND (g.owner_id = $viewer OR EXISTS (
-                    SELECT 1 FROM accounts moderator JOIN prayer_group_members gm ON gm.account_id = moderator.id
-                    WHERE moderator.id = $viewer AND moderator.role = 'ADMIN' AND gm.group_id = g.id
-                )))) AS can_delete,
+                (t.author_id = $viewer OR (t.visibility = 'GROUP' AND g.owner_id = $viewer)
+                    OR EXISTS (SELECT 1 FROM accounts WHERE id = $viewer AND role = 'ADMIN')) AS can_delete,
+                (SELECT COUNT(*) FROM prayer_topic_readers WHERE topic_id = t.id) AS reader_count,
                 EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = $viewer AND followed_id = t.author_id) AS author_followed,
                 (SELECT reaction_code FROM prayer_topic_reactions WHERE topic_id = t.id AND account_id = $viewer) AS my_reaction,
                 (SELECT COUNT(*) FROM prayer_topic_comments WHERE topic_id = t.id) AS comment_count,
@@ -340,6 +340,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 authorName = row.getString("name"),
                 authorAvatarVersion = row.getString("avatar_version"),
                 authorFollowed = row.getBoolean("author_followed"),
+                readerCount = row.getLong("reader_count"),
                 canDelete = row.getBoolean("can_delete"),
                 mine = row.getBoolean("mine"),
                 title = row.getString("title"),

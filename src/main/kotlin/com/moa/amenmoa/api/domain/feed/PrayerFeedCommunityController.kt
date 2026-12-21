@@ -22,6 +22,11 @@ internal class PrayerFeedCommunityController(
     private val community: PrayerCommunity,
     private val accounts: PrayerFeedAccountResolver,
 ) {
+    @DeleteMapping("/groups/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun deleteGroup(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.deleteGroup(accounts.resolve(jwt), id)
+
     @GetMapping("/groups")
     fun groups(@AuthenticationPrincipal jwt: Jwt) = feed.groups(accounts.resolve(jwt))
 
