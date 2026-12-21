@@ -259,12 +259,13 @@ class AuthIntegrationTests {
 		val publicAgain = request("PUT", target, 200, edit + ("visibility" to "PUBLIC"), author).json()
 		assertTrue(publicAgain.path("groupId").isNull)
 		request("GET", target, 200, token = outsider)
-		request("DELETE", "$path/groups/$groupId", 404, token = follower)
+		request("DELETE", "$path/groups/$groupId", 404, mapOf("confirmation" to "함께 기도"), follower)
 		request("DELETE", target, 404, token = follower)
 		jdbc.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", successor.toLong())
 		assertTrue(request("GET", target, 200, token = follower).json().path("canDelete").asBoolean())
 		request("DELETE", target, 204, token = follower)
-		request("DELETE", "$path/groups/$groupId", 204, token = follower)
+		request("DELETE", "$path/groups/$groupId", 404, mapOf("confirmation" to "다른 모임"), follower)
+		request("DELETE", "$path/groups/$groupId", 204, mapOf("confirmation" to "함께 기도"), follower)
 	}
 
 	@Test
@@ -818,9 +819,9 @@ class AuthIntegrationTests {
 		request("POST", records, 404, entry("hidden-topic", 60), other)
 		request("POST", "/prayer-feed/following", 204, mapOf("nickname" to "참여기도제목주인"), participant)
 		request("PUT", "$target/read", 404, token = other)
-		assertEquals(0L, request("PUT", "$target/read", 200, token = author).json().path("readerCount").longValue())
+		assertEquals(1L, request("PUT", "$target/open", 200, token = author).json().path("readerCount").longValue())
 		repeat(2) {
-			assertEquals(1L, request("PUT", "$target/read", 200, token = participant).json().path("readerCount").longValue())
+			assertEquals(2L, request("PUT", "$target/open", 200, token = participant).json().path("readerCount").longValue())
 		}
 		val startedAt = "2026-12-09T01:57:23Z"
 		repeat(2) { request("POST", records, 204, entry("linked-first", 75) + ("startedAt" to startedAt), participant) }
@@ -833,6 +834,7 @@ class AuthIntegrationTests {
 		request("POST", records, 204, entry("unlinked", 30) - "topicId", participant)
 
 		val feed = request("GET", "/prayer-feed?source=MINE", 200, token = author).json().path("items")[0]
+		assertEquals(2L, feed.path("readerCount").longValue())
 		assertEquals(2L, feed.path("prayerParticipantCount").longValue())
 		assertEquals(180L, feed.path("prayerSeconds").longValue())
 		val people = request("GET", "$target/prayer-participants", 200, token = author).json().path("items")

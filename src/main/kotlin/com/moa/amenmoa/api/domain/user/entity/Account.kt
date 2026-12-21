@@ -36,6 +36,9 @@ class Account(
     @Column(name = "contact_email", length = 254)
     val contactEmail: String? = null,
 
+    @Column(name = "preferred_theme", length = 8)
+    val preferredTheme: String? = null,
+
     @Column(name = "preferred_language", length = 8)
     val preferredLanguage: String? = null,
 

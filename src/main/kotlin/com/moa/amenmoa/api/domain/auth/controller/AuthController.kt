@@ -77,6 +77,7 @@ class AuthController(private val accounts: AccountService, private val tokens: A
             nickname = nickname,
             supabaseUserId = supabaseUserId,
             name = name,
+            preferredTheme = preferredTheme,
             preferredLanguage = preferredLanguage,
         )
 

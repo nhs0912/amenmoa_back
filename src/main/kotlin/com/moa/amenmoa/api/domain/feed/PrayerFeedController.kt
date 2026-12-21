@@ -34,6 +34,10 @@ internal class PrayerFeedController(
     fun publish(@AuthenticationPrincipal jwt: Jwt, @RequestBody post: NewTopic) =
         feed.publish(accounts.resolve(jwt), post)
 
+    @PutMapping("/{id}/open")
+    fun openTopic(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.openTopic(accounts.resolve(jwt), id)
+
     @PutMapping("/{id}/read")
     fun markRead(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         feed.markRead(accounts.resolve(jwt), id)

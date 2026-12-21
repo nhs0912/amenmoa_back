@@ -176,6 +176,11 @@ class SupabaseAuthIntegrationTests {
 
         val reloaded = json.readTree(request("GET", "/me", token).body()).path("preferredLanguage")
         assertEquals("ja", reloaded.stringValue())
+        assertEquals(400, request("PUT", "/me/theme", token, """{"theme":"invalid"}""").statusCode())
+        for (theme in listOf("dark", "light", "system")) {
+            assertEquals(200, request("PUT", "/me/theme", token, """{"theme":"$theme"}""").statusCode())
+            assertEquals(theme, json.readTree(request("GET", "/me", token).body()).path("preferredTheme").stringValue())
+        }
     }
 
     @Test

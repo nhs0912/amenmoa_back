@@ -348,15 +348,21 @@ internal class PrayerFeed(
     """.trimIndent()
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
+    fun openTopic(account: Long, id: Long): FeedTopic {
+        markRead(account, id)
+        return topics.byId(account, id)
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     fun markRead(account: Long, id: Long): Map<String, Long> {
         topics.requireReadable(account, id)
         jdbc.update(
             """
             INSERT INTO prayer_topic_readers (topic_id, account_id)
-            SELECT t.id, ? FROM prayer_feed_topics t WHERE t.id = ? AND t.author_id <> ?
+            VALUES (?, ?)
             ON DUPLICATE KEY UPDATE account_id = ?
             """.trimIndent(),
-            account, id, account, account,
+            id, account, account,
         )
         return mapOf("readerCount" to jdbc.queryForObject(
             "SELECT COUNT(*) FROM prayer_topic_readers WHERE topic_id = ?", Long::class.java, id,
@@ -364,10 +370,10 @@ internal class PrayerFeed(
     }
 
     @Transactional
-    fun deleteGroup(account: Long, group: Long) {
+    fun deleteGroup(account: Long, group: Long, confirmation: String) {
         val removed = jdbc.update(
-            "DELETE FROM prayer_groups WHERE id = ? AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN')",
-            group, account,
+            "DELETE FROM prayer_groups WHERE id = ? AND CAST(name AS BINARY) = CAST(? AS BINARY) AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN')",
+            group, confirmation, account,
         )
         if (removed == 0) throw FeedFailure(HttpStatus.NOT_FOUND, "모임을 찾을 수 없어요.")
     }

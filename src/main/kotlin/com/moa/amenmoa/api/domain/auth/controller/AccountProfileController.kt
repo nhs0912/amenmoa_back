@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 
 internal data class ProfileRequest(val userName: String, val name: String)
+internal data class ThemeRequest(val theme: String)
 internal data class LanguageRequest(val language: String)
 
 @RestController
@@ -45,6 +46,15 @@ internal class AccountProfileController(
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
         }
         return ProfileRequest(userName.display, name)
+    }
+
+    @PutMapping("$CURRENT_ACCOUNT_PATH/theme")
+    fun updateTheme(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ThemeRequest): ThemeRequest {
+        if (request.theme !in setOf("system", "dark", "light")) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported theme")
+        }
+        jdbc.update("UPDATE accounts SET preferred_theme = ? WHERE id = ?", request.theme, resolveAccountId(jwt))
+        return request
     }
 
     @PutMapping("$CURRENT_ACCOUNT_PATH/language")

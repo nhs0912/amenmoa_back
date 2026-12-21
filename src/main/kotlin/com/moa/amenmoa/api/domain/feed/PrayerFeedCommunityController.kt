@@ -24,8 +24,8 @@ internal class PrayerFeedCommunityController(
 ) {
     @DeleteMapping("/groups/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun deleteGroup(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
-        feed.deleteGroup(accounts.resolve(jwt), id)
+    fun deleteGroup(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: DeleteGroup) =
+        feed.deleteGroup(accounts.resolve(jwt), id, request.confirmation)
 
     @GetMapping("/groups")
     fun groups(@AuthenticationPrincipal jwt: Jwt) = feed.groups(accounts.resolve(jwt))
@@ -151,6 +151,7 @@ internal class PrayerFeedCommunityController(
 }
 
 internal data class JoinRequest(val inviteCode: String)
+internal data class DeleteGroup(val confirmation: String)
 internal data class NewGroup(
     val requestId: UUID,
     val name: String,
