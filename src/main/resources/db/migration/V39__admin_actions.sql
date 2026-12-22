@@ -1,0 +1,7 @@
+CREATE TABLE admin_actions (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY,
+ actor_id BIGINT NOT NULL,
+ resource VARCHAR(16) NOT NULL,
+ target_id BIGINT NOT NULL,
+ created_at DATETIME NOT NULL
+);

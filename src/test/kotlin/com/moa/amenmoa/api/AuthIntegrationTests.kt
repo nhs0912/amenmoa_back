@@ -261,11 +261,16 @@ class AuthIntegrationTests {
 		request("GET", target, 200, token = outsider)
 		request("DELETE", "$path/groups/$groupId", 404, mapOf("confirmation" to "함께 기도"), follower)
 		request("DELETE", target, 404, token = follower)
+		request("GET", "/admin/dashboard", 403, token = follower)
 		jdbc.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", successor.toLong())
+		for (section in listOf("dashboard", "users", "prayers", "groups", "logs")) {
+			request("GET", "/admin/$section", 200, token = follower)
+		}
 		assertTrue(request("GET", target, 200, token = follower).json().path("canDelete").asBoolean())
 		request("DELETE", target, 204, token = follower)
 		request("DELETE", "$path/groups/$groupId", 404, mapOf("confirmation" to "다른 모임"), follower)
-		request("DELETE", "$path/groups/$groupId", 204, mapOf("confirmation" to "함께 기도"), follower)
+		request("POST", "/admin/groups/$groupId/delete", 204, mapOf("confirmation" to "함께 기도"), follower)
+		assertTrue(request("GET", "/admin/logs", 200, token = follower).body().contains("groups #$groupId"))
 	}
 
 	@Test
