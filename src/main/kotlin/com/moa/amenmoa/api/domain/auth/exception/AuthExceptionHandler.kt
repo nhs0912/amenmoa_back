@@ -80,8 +80,11 @@ class AuthExceptionHandler {
         error(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "요청 형식을 확인해 주세요.")
 
     @ExceptionHandler(RedisConnectionFailureException::class, QueryTimeoutException::class)
-    fun temporarilyUnavailable(): ResponseEntity<ErrorResponse> =
-        error(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_TEMPORARILY_UNAVAILABLE", "일시적인 서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.")
+    fun temporarilyUnavailable(exception: Exception, request: jakarta.servlet.http.HttpServletRequest): ResponseEntity<ErrorResponse> {
+        request.setAttribute("amenmoa.diagnostic", exception)
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "AUTH_TEMPORARILY_UNAVAILABLE", "일시적인 서버 오류가 발생했어요. 잠시 후 다시 시도해 주세요.")
+
+    }
 
     private fun error(status: HttpStatus, code: String, message: String? = null): ResponseEntity<ErrorResponse> =
         ResponseEntity.status(status).body(ErrorResponse(code, message))

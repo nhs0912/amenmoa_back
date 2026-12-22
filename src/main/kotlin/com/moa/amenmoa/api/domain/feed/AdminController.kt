@@ -16,6 +16,7 @@ internal class AdminController(
     private val jdbc: JdbcTemplate,
     private val accounts: PrayerFeedAccountResolver,
     private val feed: PrayerFeed,
+    private val diagnostics: ApiDiagnostics,
 ) {
     private fun admin(jwt: Jwt): Long {
         val id = accounts.resolve(jwt)
@@ -26,6 +27,35 @@ internal class AdminController(
 
     private fun count(sql: String, vararg args: Any) =
         jdbc.queryForObject(sql, Long::class.java, *args) ?: 0L
+
+    @GetMapping("/errors")
+    fun errors(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "5") category: Int): List<ApiIncident> {
+        admin(jwt)
+        if (category !in 4..5) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        return diagnostics.recent(category)
+    }
+
+    @GetMapping("/rankings")
+    fun rankings(@AuthenticationPrincipal jwt: Jwt, @RequestParam metric: String,
+                 @RequestParam days: Int): List<Map<String, Any?>> {
+        admin(jwt)
+        if (days !in listOf(1, 7, 30, 0)) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val today = LocalDate.now(ZoneOffset.ofHours(9))
+        val start = if (days == 0) LocalDate.of(1970, 1, 1) else today.minusDays(days - 1L)
+        val aggregate = when (metric) {
+            "time" -> """SELECT account_id, SUM(seconds) AS score FROM prayer_records
+                         WHERE deleted_at IS NULL AND seconds > 0 AND prayed_at >= ? AND prayed_at < ? GROUP BY account_id"""
+            "posts" -> """SELECT author_id AS account_id, COUNT(*) AS score FROM prayer_feed_topics
+                          WHERE visibility='PUBLIC' AND created_at >= ? AND created_at < ? GROUP BY author_id"""
+            else -> throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        }
+        return jdbc.queryForList(
+            """SELECT a.nickname AS nickname, r.score, RANK() OVER (ORDER BY r.score DESC) AS placement
+               FROM ($aggregate) r JOIN accounts a ON a.id=r.account_id
+               WHERE a.withdrawal_requested_at IS NULL ORDER BY r.score DESC, a.id LIMIT 100""",
+            start.atStartOfDay().minusHours(9), today.plusDays(1).atStartOfDay().minusHours(9),
+        )
+    }
 
     @GetMapping("/dashboard")
     fun dashboard(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "7") days: Int): Map<String, Any> {

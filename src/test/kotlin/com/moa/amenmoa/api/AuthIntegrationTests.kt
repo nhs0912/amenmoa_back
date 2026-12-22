@@ -262,7 +262,15 @@ class AuthIntegrationTests {
 		request("DELETE", "$path/groups/$groupId", 404, mapOf("confirmation" to "함께 기도"), follower)
 		request("DELETE", target, 404, token = follower)
 		request("GET", "/admin/dashboard", 403, token = follower)
+		request("GET", "/admin/errors?category=4", 403, token = follower)
+		request("GET", "/admin/rankings?metric=time&days=7", 403, token = follower)
 		jdbc.update("UPDATE accounts SET role = 'ADMIN' WHERE id = ?", successor.toLong())
+		val incidents = request("GET", "/admin/errors?category=4", 200, token = follower).body()
+		assertTrue(incidents.contains("/api/v1/admin/dashboard"))
+		assertFalse(incidents.contains(follower))
+		assertTrue(request("GET", "/admin/rankings?metric=posts&days=0", 200, token = follower).body().contains("피드작성자"))
+		request("GET", "/admin/rankings?metric=time&days=7", 200, token = follower)
+		request("GET", "/admin/rankings?metric=time&days=2", 400, token = follower)
 		for (section in listOf("dashboard", "users", "prayers", "groups", "logs")) {
 			request("GET", "/admin/$section", 200, token = follower)
 		}
