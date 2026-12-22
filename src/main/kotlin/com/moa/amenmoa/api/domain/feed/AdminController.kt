@@ -106,10 +106,10 @@ internal class AdminController(
 
     private fun members(query: String, page: Int): List<Map<String, Any?>> =
         jdbc.query(
-            """SELECT id, nickname, role, contact_email, COALESCE(NULLIF(supabase_email, ''), email) AS account_email,
+            """SELECT id, nickname, name, admin_shared_region, role, contact_email, COALESCE(NULLIF(supabase_email, ''), email) AS account_email,
                       supabase_providers, (email IS NOT NULL AND password_hash IS NOT NULL) AS local_login,
                       DATE_FORMAT(DATE_ADD(created_at, INTERVAL 9 HOUR),'%Y.%m.%d %H:%i') AS joined
-               FROM accounts WHERE withdrawal_requested_at IS NULL AND LOCATE(?, nickname)>0
+               FROM accounts WHERE withdrawal_requested_at IS NULL AND (LOCATE(?, nickname)>0 OR LOCATE(?, name)>0)
                ORDER BY id DESC LIMIT 21 OFFSET ?""",
             { row, _ ->
                 val providers = linkedSetOf<String>()
@@ -121,9 +121,10 @@ internal class AdminController(
                     "id" to row.getString("id"), "label" to row.getString("nickname"),
                     "detail" to row.getString("role"), "dateText" to row.getString("joined"),
                     "email" to row.getString("account_email"), "contactEmail" to row.getString("contact_email"),
-                    "providers" to providers,
+                    "providers" to providers, "name" to row.getString("name"),
+                    "region" to row.getString("admin_shared_region"),
                 )
-            }, query, page * 20,
+            }, query, query, page * 20,
         )
 
     @PostMapping("/{section:groups|prayers}/{id}/delete")
