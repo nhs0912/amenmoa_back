@@ -17,6 +17,7 @@ internal class AdminController(
     private val accounts: PrayerFeedAccountResolver,
     private val feed: PrayerFeed,
     private val diagnostics: ApiDiagnostics,
+    private val json: tools.jackson.databind.json.JsonMapper,
 ) {
     private fun admin(jwt: Jwt): Long {
         val id = accounts.resolve(jwt)
@@ -83,9 +84,11 @@ internal class AdminController(
 
     @GetMapping("/{section:users|groups|prayers|logs}")
     fun list(@AuthenticationPrincipal jwt: Jwt, @PathVariable section: String,
+             @RequestParam(defaultValue = "false") identities: Boolean,
              @RequestParam(defaultValue = "0") page: Int, @RequestParam(defaultValue = "") q: String): List<Map<String, Any?>> {
         admin(jwt)
         if (page !in 0..1000000 || q.length > 120) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        if (section == "users" && identities) return members(q.trim(), page)
         val source = when (section) {
             "users" -> "SELECT id, nickname AS label, role AS detail, created_at AS stamp FROM accounts WHERE withdrawal_requested_at IS NULL"
             "groups" -> """SELECT id, name AS label, (SELECT COUNT(*) FROM prayer_group_members WHERE group_id=g.id) AS detail,
@@ -100,6 +103,28 @@ internal class AdminController(
             q.trim(), page * 20,
         )
     }
+
+    private fun members(query: String, page: Int): List<Map<String, Any?>> =
+        jdbc.query(
+            """SELECT id, nickname, role, contact_email, COALESCE(NULLIF(supabase_email, ''), email) AS account_email,
+                      supabase_providers, (email IS NOT NULL AND password_hash IS NOT NULL) AS local_login,
+                      DATE_FORMAT(DATE_ADD(created_at, INTERVAL 9 HOUR),'%Y.%m.%d %H:%i') AS joined
+               FROM accounts WHERE withdrawal_requested_at IS NULL AND LOCATE(?, nickname)>0
+               ORDER BY id DESC LIMIT 21 OFFSET ?""",
+            { row, _ ->
+                val providers = linkedSetOf<String>()
+                if (row.getBoolean("local_login")) providers.add("email")
+                row.getString("supabase_providers")?.let { raw ->
+                    json.readTree(raw).filter { it.isString }.forEach { providers.add(it.stringValue()) }
+                }
+                mapOf(
+                    "id" to row.getString("id"), "label" to row.getString("nickname"),
+                    "detail" to row.getString("role"), "dateText" to row.getString("joined"),
+                    "email" to row.getString("account_email"), "contactEmail" to row.getString("contact_email"),
+                    "providers" to providers,
+                )
+            }, query, page * 20,
+        )
 
     @PostMapping("/{section:groups|prayers}/{id}/delete")
     @ResponseStatus(HttpStatus.NO_CONTENT)
