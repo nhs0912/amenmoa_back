@@ -16,6 +16,7 @@ internal class AdminController(
     private val jdbc: JdbcTemplate,
     private val accounts: PrayerFeedAccountResolver,
     private val feed: PrayerFeed,
+    private val auth: com.moa.amenmoa.api.global.security.AuthModeProperties,
     private val diagnostics: ApiDiagnostics,
     private val json: tools.jackson.databind.json.JsonMapper,
 ) {
@@ -29,11 +30,27 @@ internal class AdminController(
     private fun count(sql: String, vararg args: Any) =
         jdbc.queryForObject(sql, Long::class.java, *args) ?: 0L
 
+    @GetMapping("/country-activity")
+    fun activity(@AuthenticationPrincipal jwt: Jwt): Map<String, Any> {
+        admin(jwt)
+        return mapOf("since" to diagnostics.since, "enabled" to diagnostics.trustCountry, "rows" to diagnostics.summary())
+    }
+
     @GetMapping("/errors")
     fun errors(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "5") category: Int): List<ApiIncident> {
         admin(jwt)
         if (category !in 4..5) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
-        return diagnostics.recent(category)
+        val events = diagnostics.recent(category)
+        val subjects = events.mapNotNull { it.second }.distinct()
+        if (subjects.isEmpty()) return events.map { it.first }
+        val column = if (auth.mode == com.moa.amenmoa.api.global.security.AuthMode.SUPABASE) "supabase_user_id" else "CAST(id AS CHAR)"
+        val members = jdbc.query(
+            "SELECT $column AS subject, id, nickname FROM accounts WHERE withdrawal_requested_at IS NULL AND $column IN (" +
+                subjects.joinToString(",") { "?" } + ")",
+            { row, _ -> row.getString("subject") to ("@" + row.getString("nickname") + " #" + row.getLong("id")) },
+            *subjects.toTypedArray(),
+        ).toMap()
+        return events.map { (event, subject) -> event.copy(member = subject?.let { members[it] }) }
     }
 
     @GetMapping("/rankings")

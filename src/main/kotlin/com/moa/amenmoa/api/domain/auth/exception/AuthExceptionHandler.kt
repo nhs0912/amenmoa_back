@@ -38,7 +38,8 @@ import org.springframework.web.server.ResponseStatusException
 )
 class AuthExceptionHandler {
     @ExceptionHandler(AccountException::class)
-    fun accountError(exception: AccountException): ResponseEntity<ErrorResponse> {
+    fun accountError(exception: AccountException, request: jakarta.servlet.http.HttpServletRequest? = null): ResponseEntity<ErrorResponse> {
+        request?.setAttribute("diagnostic.code", exception.failure.name)
         val status = when (exception.failure) {
             AccountFailure.INVALID_CONTACT_EMAIL_CODE, AccountFailure.INVALID_EMAIL, AccountFailure.INVALID_NICKNAME, AccountFailure.INVALID_PASSWORD ->
                 HttpStatus.BAD_REQUEST
@@ -60,8 +61,10 @@ class AuthExceptionHandler {
     }
 
     @ExceptionHandler(FeedFailure::class)
-    fun feedError(exception: FeedFailure): ResponseEntity<ErrorResponse> =
-        error(exception.status, exception.code, exception.message)
+    fun feedError(exception: FeedFailure, request: jakarta.servlet.http.HttpServletRequest? = null): ResponseEntity<ErrorResponse> {
+        request?.setAttribute("diagnostic.code", exception.code)
+        return error(exception.status, exception.code, exception.message)
+    }
 
     @ExceptionHandler(ResponseStatusException::class)
     fun responseStatus(exception: ResponseStatusException): ResponseEntity<ErrorResponse> {
