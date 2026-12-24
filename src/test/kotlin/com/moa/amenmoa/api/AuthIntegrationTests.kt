@@ -725,7 +725,12 @@ class AuthIntegrationTests {
 		val reaction = mapOf("type" to "HEART")
 		request("PUT", "$target/reaction", 401, reaction)
 		request("PUT", "$target/reaction", 404, reaction, outsider)
-		request("PUT", "$target/reaction", 400, mapOf("type" to "PRAY"), reader)
+		request("PUT", "$target/reaction", 400, mapOf("type" to "ANGRY"), reader)
+		for (code in listOf("PRAY", "PRAISE")) {
+			val result = request("PUT", "$target/reaction", 200, mapOf("type" to code), reader).json()
+			assertEquals(code, result.path("myReaction").stringValue())
+			assertEquals(1L, result.path("reactionCounts").path(code).longValue())
+		}
 		repeat(2) {
 			val liked = request("PUT", "$target/reaction", 200, reaction, reader).json()
 			assertEquals("HEART", liked.path("myReaction").stringValue())
@@ -759,6 +764,16 @@ class AuthIntegrationTests {
 		assertEquals("기도제목친구", addedReply.path("parentAuthor").stringValue())
 		assertEquals(addedReply, request("POST", "$target/comments", 201, reply, author).json())
 		request("DELETE", "$target/comments/${addedReply.path("id").stringValue()}", 204, token = author)
+		val react = "$target/comments/$commentId/reaction"
+		request("PUT", "$react/PRAY", 404, token = outsider)
+		repeat(2) {
+			val prayed = request("PUT", "$react/PRAY", 200, token = author).json()
+			assertEquals(1L, prayed.path("reactionCounts").path("PRAY").longValue())
+			assertEquals(0L, prayed.path("heartCount").longValue())
+		}
+		assertTrue(request("GET", "$target/hearts?comment=$commentId", 200, token = reader).json().path("items").isEmpty)
+		assertEquals("PRAISE", request("PUT", "$react/PRAISE", 200, token = author).json().path("myReaction").stringValue())
+		assertTrue(request("DELETE", react, 200, token = author).json().path("myReaction").isNull)
 		val heart = "$target/comments/$commentId/heart"
 		request("PUT", heart, 404, token = outsider)
 		repeat(2) {
@@ -863,6 +878,49 @@ class AuthIntegrationTests {
 		request("POST", records, 204, entry("linked-author", 60), author)
 		request("POST", records, 204, entry("instant-finish", 0), author)
 		request("POST", records, 204, entry("unlinked", 30) - "topicId", participant)
+
+		val answers = "$target/answers"
+		val first = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "첫 응답")
+		request("POST", answers, 404, first, participant)
+		request("POST", answers, 400, first + ("body" to " "), author)
+		repeat(2) { request("POST", answers, 201, first, author) }
+		request("POST", answers, 201, mapOf("requestId" to UUID.randomUUID().toString(), "body" to "두 번째 응답"), author)
+		request("GET", answers, 404, token = other)
+		val history = request("GET", answers, 200, token = participant).json()
+		assertEquals(2, history.size())
+		assertEquals("두 번째 응답", history[0].path("body").stringValue())
+		fun receipts(token: String) = request("GET", "/prayer-feed/notifications", 200, token = token)
+			.json().path("items").filter { it.path("kind").stringValue() == "PRAYER_ANSWER" }
+		assertTrue(receipts(author).isEmpty())
+		assertTrue(receipts(other).isEmpty())
+		val notices = receipts(participant)
+		assertEquals(2, notices.size)
+		val focus = notices.last().path("answerId").stringValue()
+		assertEquals(id, notices.last().path("targetId").stringValue())
+		val reaction = "$answers/$focus/reaction"
+		request("PUT", "$reaction/HEART", 404, token = other)
+		repeat(2) {
+			val heart = request("PUT", "$reaction/HEART", 200, token = participant).json()
+			assertEquals(1L, heart.path("reactionCounts").path("HEART").longValue())
+		}
+		val changed = request("PUT", "$reaction/PRAY", 200, token = participant).json()
+		assertEquals(0L, changed.path("reactionCounts").path("HEART").longValue())
+		assertEquals("PRAY", changed.path("myReaction").stringValue())
+		request("DELETE", reaction, 200, token = participant)
+		val thread = "$target/comments?answerId=$focus"
+		val message = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "아멘!")
+		request("POST", thread, 404, message, other)
+		val comment = request("POST", thread, 201, message, participant).json()
+		assertEquals(1, request("GET", thread, 200, token = author).json().path("items").size())
+		assertEquals(0, request("GET", "$target/comments", 200, token = author).json().path("items").size())
+		request("POST", "$target/comments", 404, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "body" to "답글", "parentId" to comment.path("id").stringValue(),
+		), author)
+		assertEquals(1L, request("GET", "$answers?focus=$focus", 200, token = author)
+			.json()[0].path("commentCount").longValue())
+		assertEquals("첫 응답", request("GET", "$answers?focus=$focus", 200, token = participant)
+			.json()[0].path("body").stringValue())
+
 
 		val feed = request("GET", "/prayer-feed?source=MINE", 200, token = author).json().path("items")[0]
 		assertEquals(2L, feed.path("readerCount").longValue())
@@ -982,8 +1040,20 @@ class AuthIntegrationTests {
 		assertFalse(request("GET", "$feed?source=ALL", 200, token = otherFollower).json().path("items")
 			.any { it.path("id").stringValue() == topicId })
 
+		request("POST", "/prayer-records", 204, mapOf(
+			"id" to "chosen-record", "topicId" to topicId, "seconds" to 45, "title" to "함께 기도",
+			"date" to "2026-12-09T02:00:00Z", "note" to "", "kind" to "개인 기도",
+		), chosen)
+		request("POST", "$feed/$topicId/answers", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "body" to "응답 소식",
+		), author)
+		fun hasAnswer() = request("GET", "$feed/notifications", 200, token = chosen).json().path("items")
+			.any { it.path("kind").stringValue() == "PRAYER_ANSWER" }
+		assertTrue(hasAnswer())
 		request("PUT", "$feed/$topicId/settings", 200, mapOf("visibility" to "PRIVATE"), author)
 		request("GET", "$feed/$topicId", 404, token = chosen)
+		request("GET", "$feed/$topicId/answers", 404, token = chosen)
+		assertFalse(hasAnswer())
 	}
 
 	private fun isAvailable(field: String, value: String): Boolean =

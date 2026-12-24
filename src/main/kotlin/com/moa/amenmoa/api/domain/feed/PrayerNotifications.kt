@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -40,6 +40,7 @@ internal data class PrayerNotification(
     val preview: String?,
     val commentId: String?,
     val durationSeconds: Int? = null,
+    val answerId: String? = null,
 )
 
 internal data class PrayerNotificationPage(val items: List<PrayerNotification>, val nextBefore: String?)
@@ -53,7 +54,7 @@ internal class PrayerNotifications(
     fun list(account: Long, before: Long?, id: Long? = null): PrayerNotificationPage {
         val rows = jdbc.query(
             """
-            SELECT n.id, n.kind, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id, n.follower_id, goal_event.account_id) AS destination,
+            SELECT n.id, n.kind, n.target_id, c.answer_id, COALESCE(n.group_id, n.topic_id, n.room_id, n.digest_id, n.follower_id, goal_event.account_id) AS destination,
                 COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname) AS target_title,
                 n.created_at, n.read_at IS NOT NULL AS is_read, n.comment_id,
                 COALESCE(pref.notification_previews, TRUE) AS preview_enabled,
@@ -80,6 +81,7 @@ internal class PrayerNotifications(
                     row.getBoolean("is_read"), row.getBoolean("preview_enabled"),
                     row.getString("preview_text"), row.getString("comment_id"),
                     row.getObject("duration_seconds", Int::class.javaObjectType),
+                    row.getString("target_id").takeIf { row.getString("kind") == "PRAYER_ANSWER" } ?: row.getString("answer_id"),
                 )
             }, account, before ?: Long.MAX_VALUE, id, id, pageSize + 1,
         )
@@ -178,6 +180,27 @@ internal class PrayerNotifications(
             preferences.notificationPreviews, enabled, preferences.heartAlerts, preferences.timerStartAlerts, mode, preferences.roomInvite,
         )
         return preferences(account)
+    }
+
+    fun answerAdded(topic: Long, answer: Long) {
+        jdbc.update(
+            """
+            INSERT INTO prayer_notifications (account_id, kind, target_id, topic_id, created_at)
+            SELECT DISTINCT recorded.account_id, 'PRAYER_ANSWER', ?, t.id, UTC_TIMESTAMP(6)
+            FROM prayer_records recorded JOIN prayer_feed_topics t ON t.id = recorded.topic_id
+            JOIN accounts a ON a.id = recorded.account_id AND a.withdrawal_requested_at IS NULL
+            WHERE t.id = ? AND recorded.account_id <> t.author_id AND recorded.deleted_at IS NULL
+              AND recorded.seconds > 0 AND (${PrayerTopics.accessFor("recorded.account_id")})
+            """.trimIndent(), answer, topic,
+        )
+        jdbc.update(
+            """
+            INSERT INTO prayer_notification_deliveries (notification_id, endpoint_hash, retry_after, expires_at)
+            SELECT n.id, s.endpoint_hash, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL 1 HOUR
+            FROM prayer_notifications n JOIN web_push_subscriptions s ON s.account_id = n.account_id
+            WHERE n.kind = 'PRAYER_ANSWER' AND n.target_id = ? AND n.topic_id = ?
+            """.trimIndent(), answer, topic,
+        )
     }
 
     fun topicHeartAdded(actor: Long, topic: Long) {
@@ -441,6 +464,7 @@ internal class PrayerNotifications(
                 WHEN 'TOPIC_TIMER_START' THEN COALESCE(p.timer_start_alerts, TRUE)
                 WHEN 'TOPIC_TIMER_FINISH' THEN COALESCE(p.timer_start_alerts, TRUE)
                 WHEN 'PRAYER_GOAL' THEN TRUE
+                WHEN 'PRAYER_ANSWER' THEN TRUE
                 WHEN 'TOPIC_HEART' THEN COALESCE(p.heart_alerts, TRUE)
                 ELSE COALESCE(p.comments, TRUE)
             END

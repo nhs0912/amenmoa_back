@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController
 @RequestMapping(PRAYER_FEED_PATH)
 internal class PrayerFeedController(
     private val feed: PrayerFeed,
+    private val answers: PrayerAnswers,
     private val interactions: PrayerTopicInteractions,
     private val accounts: PrayerFeedAccountResolver,
 ) {
@@ -33,6 +34,28 @@ internal class PrayerFeedController(
     @ResponseStatus(HttpStatus.CREATED)
     fun publish(@AuthenticationPrincipal jwt: Jwt, @RequestBody post: NewTopic) =
         feed.publish(accounts.resolve(jwt), post)
+
+    @GetMapping("/{id}/answers")
+    fun answers(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+        @RequestParam(required = false) before: Long?,
+        @RequestParam(required = false) focus: Long?,
+    ) = answers.list(accounts.resolve(jwt), id, before, focus)
+
+    @PostMapping("/{id}/answers")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun answer(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewPrayerAnswer) =
+        answers.publish(accounts.resolve(jwt), id, request)
+
+    @PutMapping("/{id}/answers/{answer}/reaction/{reaction}")
+    fun reactToAnswer(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+        @PathVariable answer: Long, @PathVariable reaction: AnswerReaction,
+    ) = answers.react(accounts.resolve(jwt), id, answer, reaction)
+
+    @DeleteMapping("/{id}/answers/{answer}/reaction")
+    fun clearAnswerReaction(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable answer: Long) =
+        answers.react(accounts.resolve(jwt), id, answer, null)
 
     @PutMapping("/{id}/open")
     fun openTopic(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
@@ -109,26 +132,35 @@ internal class PrayerFeedController(
         @AuthenticationPrincipal jwt: Jwt,
         @PathVariable id: Long,
         @RequestParam(required = false) before: Long?,
-    ) = interactions.comments(accounts.resolve(jwt), id, before)
+        @RequestParam(required = false) answerId: Long?,
+    ) = interactions.comments(accounts.resolve(jwt), id, before, answerId)
 
     @PostMapping("/{id}/comments")
     @ResponseStatus(HttpStatus.CREATED)
-    fun comment(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewComment) =
-        interactions.addComment(accounts.resolve(jwt), id, request)
+    fun comment(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewComment,
+        @RequestParam(required = false) answerId: Long?,
+    ) = interactions.addComment(accounts.resolve(jwt), id, request, answerId)
+
+    @PutMapping("/{id}/comments/{commentId}/reaction/{reaction}")
+    fun reactToComment(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+        @PathVariable commentId: Long, @PathVariable reaction: AnswerReaction,
+    ) = interactions.reactToComment(accounts.resolve(jwt), id, commentId, reaction)
 
     @PutMapping("/{id}/comments/{commentId}/heart")
     fun heartComment(
         @AuthenticationPrincipal jwt: Jwt,
         @PathVariable id: Long,
         @PathVariable commentId: Long,
-    ) = interactions.setCommentHeart(accounts.resolve(jwt), id, commentId, enabled = true)
+    ) = interactions.reactToComment(accounts.resolve(jwt), id, commentId, AnswerReaction.HEART)
 
-    @DeleteMapping("/{id}/comments/{commentId}/heart")
+    @DeleteMapping("/{id}/comments/{commentId}/heart", "/{id}/comments/{commentId}/reaction")
     fun unheartComment(
         @AuthenticationPrincipal jwt: Jwt,
         @PathVariable id: Long,
         @PathVariable commentId: Long,
-    ) = interactions.setCommentHeart(accounts.resolve(jwt), id, commentId, enabled = false)
+    ) = interactions.reactToComment(accounts.resolve(jwt), id, commentId, null)
 
     @DeleteMapping("/{id}/comments/{commentId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

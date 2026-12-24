@@ -101,6 +101,14 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         topicMapper, account, id,
     )).firstOrNull() ?: inaccessible()
 
+    fun requireAnswer(topic: Long, answer: Long) {
+        if (jdbc.query(
+                "SELECT id FROM prayer_topic_answers WHERE topic_id = ? AND id = ?",
+                { _, _ -> true }, topic, answer,
+            ).isEmpty()
+        ) inaccessible()
+    }
+
     fun requireReadable(account: Long, id: Long, showHearts: Boolean = false) {
         val visible = jdbc.query(
             """
@@ -116,7 +124,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         requireReadable(account, topic, showHearts = comment == null)
         val source = if (comment == null) "prayer_topic_reactions h" else
             "prayer_topic_comment_hearts h JOIN prayer_topic_comments c ON c.id = h.comment_id"
-        val condition = if (comment == null) "h.topic_id = ? AND h.reaction_code = 'HEART'" else "c.topic_id = ? AND c.id = ?"
+        val condition = if (comment == null) "h.topic_id = ? AND h.reaction_code = 'HEART'" else "c.topic_id = ? AND c.id = ? AND h.reaction_code = 'HEART'"
         val target: List<Long> = if (comment == null) listOf(topic) else listOf(topic, comment)
         val term = query.orEmpty().trim().removePrefix("@").take(50)
         val rows = jdbc.query(
@@ -317,7 +325,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 (SELECT COUNT(*) FROM prayer_topic_readers WHERE topic_id = t.id) AS reader_count,
                 EXISTS (SELECT 1 FROM prayer_follows WHERE follower_id = $viewer AND followed_id = t.author_id) AS author_followed,
                 (SELECT reaction_code FROM prayer_topic_reactions WHERE topic_id = t.id AND account_id = $viewer) AS my_reaction,
-                (SELECT COUNT(*) FROM prayer_topic_comments WHERE topic_id = t.id) AS comment_count,
+                (SELECT COUNT(*) FROM prayer_topic_comments WHERE topic_id = t.id AND answer_id IS NULL) AS comment_count,
                 CASE WHEN t.hide_share_count THEN 0 ELSE
                     (SELECT COUNT(*) FROM prayer_topic_reposts WHERE topic_id = t.id) END AS repost_count,
                 ${hasInteraction("prayer_topic_reposts")} AS reposted,
