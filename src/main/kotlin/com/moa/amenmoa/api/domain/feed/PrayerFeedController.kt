@@ -35,6 +35,14 @@ internal class PrayerFeedController(
     fun publish(@AuthenticationPrincipal jwt: Jwt, @RequestBody post: NewTopic) =
         feed.publish(accounts.resolve(jwt), post)
 
+    @PutMapping("/{id}/external-share")
+    fun enableShare(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.externalShare(accounts.resolve(jwt), id, true)
+
+    @DeleteMapping("/{id}/external-share")
+    fun disableShare(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
+        feed.externalShare(accounts.resolve(jwt), id, false)
+
     @GetMapping("/{id}/answers")
     fun answers(
         @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,

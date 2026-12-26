@@ -196,6 +196,38 @@ class PrayerRecordsIntegrationTests {
         assertTrue(items(outsider).isEmpty)
     }
 
+    @Test
+    fun `restricted prayer requires owner consent and a guest session counts once`() {
+        val owner = accountToken()
+        val topic = json.readTree(request("POST", 201, owner, body = mapOf(
+            "requestId" to UUID.randomUUID().toString(),
+            "title" to "함께 기도해요",
+            "body" to "<script>alert(1)</script>",
+            "visibility" to "PRIVATE",
+        ), path = PRAYER_FEED_PATH).body())
+        val id = topic.path("id").stringValue()
+        val share = "$PRAYER_FEED_PATH/$id/external-share"
+        request("PUT", 404, accountToken(), path = share)
+        val token = json.readTree(request("PUT", 200, owner, path = share).body()).path("token").stringValue()
+        val page = "/api/v1/pray/$token"
+        assertTrue(request("GET", 200, path = page).body().contains("&lt;script&gt;"))
+        val guest = UUID.randomUUID().toString()
+        repeat(2) {
+            val start = request("POST", 200, body = mapOf("guest" to guest), path = "$page/start")
+            val session = json.readTree(start.body()).path("session").stringValue()
+            val body = mapOf("guest" to guest, "session" to session, "seconds" to 30)
+            request("POST", 409, body = body, path = "$page/finish")
+            jdbc.update("UPDATE guest_prayers SET started_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE guest = ?", guest)
+            repeat(2) { request("POST", 200, body = body, path = "$page/finish") }
+        }
+        val stats = jdbc.queryForMap("SELECT COUNT(*) AS people, SUM(total_seconds) AS duration FROM guest_prayers WHERE guest = ?", guest)
+        assertEquals(1, (stats["people"] as Number).toInt())
+        assertEquals(60, (stats["duration"] as Number).toInt())
+        request("DELETE", 200, owner, path = share)
+        request("GET", 404, path = page)
+        request("POST", 404, body = mapOf("guest" to guest), path = "$page/start")
+    }
+
     private fun accountToken(): String = testAccount().second
 
     private fun testAccount(): Pair<Long, String> {

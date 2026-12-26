@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>함께 기도해요 · 아멘모아</title>
+<style>
+body{background:#f9f7f0;color:#192f29;font:17px/1.7 system-ui;margin:0;padding:6vh 16px}
+main{max-width:480px;margin:auto;background:white;border:1px solid #dce4dc;padding:clamp(20px,5vw,36px);border-radius:22px;overflow-wrap:anywhere}
+header{color:#146253;font-weight:700}h1{font-size:1.4rem;line-height:1.45}p{white-space:pre-wrap}
+section{text-align:center;border-top:1px solid #dde6de;padding-top:18px}
+output{display:block;font:bold 44px/1.6 monospace;color:#12483c}
+button{width:100%;padding:16px;border:0;background:#125345;color:white;border-radius:14px;font:bold 17px system-ui}
+button:disabled{opacity:.6}small{display:block;color:#52675e;margin-top:12px}
+</style>
+<main><header>아멘모아 · 함께 기도해요</header>
+<h1>@title@</h1><p>@body@</p>
+<section><output role="timer">00:00</output>
+<button>기도 시작</button>
+<small role="status">로그인 없이 참여할 수 있어요. 완료하면 비로그인 인원과 시간에 반영돼요.</small></section></main>
+<script>
+const button=document.querySelector('button'), clock=document.querySelector('output'), hint=document.querySelector('small')
+let guest, session, started, interval, seconds
+try {
+  guest=localStorage.getItem('amenmoa.guest') || crypto.randomUUID()
+  localStorage.setItem('amenmoa.guest',guest)
+} catch { guest ||= crypto.randomUUID() }
+
+async function post(action,data){
+  const res=await fetch(location.pathname+'/'+action,{
+    method:'POST',credentials:'omit',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)
+  })
+  if(!res.ok) throw Error(res.status)
+  return res.json()
+}
+function tick(){
+  const n=Math.min(14400,Math.max(0,Math.floor((Date.now()-started)/1000)))
+  clock.value=[Math.floor(n/60),n%60].map(x=>String(x).padStart(2,'0')).join(':')
+  return n
+}
+button.onclick=async()=>{
+  button.disabled=true
+  try{
+    if(!session){
+      session=(await post('start',{guest})).session
+      started=Date.now()
+      tick()
+      interval=setInterval(()=>{if(tick()===14400) button.click()},250)
+      button.textContent='기도 완료'
+      hint.textContent='기도를 마치면 완료를 눌러 주세요. 최대 4시간까지 기록돼요.'
+    }else{
+      if(!seconds) seconds=tick()
+      if(!seconds) return
+      clearInterval(interval)
+      await post('finish',{guest,session,seconds})
+      session=seconds=null
+      button.textContent='다시 기도하기'
+      hint.textContent='기도 시간이 기록됐어요. 함께해 주셔서 감사합니다.'
+    }
+  }catch(e){
+    button.textContent=session?'저장 다시 시도':'기도 시작'
+    hint.textContent='연결과 공유 상태를 확인하고 다시 시도해 주세요.'
+  }finally{button.disabled=false}
+}
+</script></html>

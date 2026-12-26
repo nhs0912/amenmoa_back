@@ -68,6 +68,29 @@ internal class PrayerFeed(
     }
 
     @Transactional
+    fun externalShare(account: Long, id: Long, enable: Boolean): Map<String, String> {
+        topics.requireOwner(account, id)
+        if (enable) {
+            jdbc.update(
+                """
+                UPDATE prayer_feed_topics
+                SET share_token = IF(shared_until > UTC_TIMESTAMP(6), share_token, HEX(RANDOM_BYTES(16))),
+                    shared_until = UTC_TIMESTAMP(6) + INTERVAL 7 DAY
+                WHERE id = ? AND visibility <> 'PUBLIC'
+                """.trimIndent(), id,
+            )
+            return mapOf("token" to checkNotNull(jdbc.queryForObject(
+                "SELECT share_token FROM prayer_feed_topics WHERE id = ?", String::class.java, id,
+            )))
+        }
+        jdbc.update(
+            "UPDATE prayer_feed_topics SET shared_until = NULL, share_token = HEX(RANDOM_BYTES(16)) WHERE id = ?",
+            id,
+        )
+        return emptyMap()
+    }
+
+    @Transactional
     fun edit(account: Long, id: Long, post: TopicEdit): FeedTopic {
         topics.requireOwner(account, id)
         val title = requiredText(post.title, 120, "기도제목은 1~120자로 입력해 주세요.")
@@ -77,11 +100,13 @@ internal class PrayerFeed(
         jdbc.update(
             """
             UPDATE prayer_feed_topics
-            SET title = ?, body = ?, visibility = COALESCE(?, visibility),
+            SET share_token = IF(visibility <> 'PUBLIC' OR COALESCE(?, visibility) <> 'PUBLIC', HEX(RANDOM_BYTES(16)), share_token),
+                shared_until = NULL,
+                title = ?, body = ?, visibility = COALESCE(?, visibility),
                 group_id = CASE WHEN ? IS NULL THEN group_id ELSE ? END
             WHERE id = ?
             """.trimIndent(),
-            title, body, post.visibility?.name, post.visibility?.name, post.groupId, id,
+            post.visibility?.name, title, body, post.visibility?.name, post.visibility?.name, post.groupId, id,
         )
         if (post.visibility != null) syncRecipients(id, post.visibility, recipients)
         jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
@@ -97,13 +122,16 @@ internal class PrayerFeed(
         jdbc.update(
             """
             UPDATE prayer_feed_topics
-            SET visibility = COALESCE(?, visibility),
+            SET shared_until = IF(? IS NULL, shared_until, NULL),
+                share_token = IF(? IS NULL, share_token, HEX(RANDOM_BYTES(16))),
+                visibility = COALESCE(?, visibility),
                 group_id = CASE WHEN ? IS NULL THEN group_id ELSE ? END,
                 hide_like_count = COALESCE(?, hide_like_count),
                 hide_share_count = COALESCE(?, hide_share_count),
                 comments_enabled = COALESCE(?, comments_enabled)
             WHERE id = ?
             """.trimIndent(),
+            settings.visibility?.name, settings.visibility?.name,
             settings.visibility?.name, settings.visibility?.name, settings.groupId,
             settings.hideLikeCount, settings.hideShareCount, settings.commentsEnabled, id,
         )
@@ -138,8 +166,8 @@ internal class PrayerFeed(
         try {
             jdbc.update(
                 """
-                INSERT INTO prayer_feed_topics (author_id, request_id, title, body, visibility, group_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                INSERT INTO prayer_feed_topics (author_id, request_id, title, body, visibility, group_id, created_at, share_token)
+                VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), HEX(RANDOM_BYTES(16)))
                 """.trimIndent(),
                 account, key, title, body, post.visibility.name, post.groupId,
             )
