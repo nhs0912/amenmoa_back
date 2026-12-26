@@ -21,6 +21,7 @@ internal class PrayerFeedController(
     private val feed: PrayerFeed,
     private val answers: PrayerAnswers,
     private val interactions: PrayerTopicInteractions,
+    private val topics: PrayerTopics,
     private val accounts: PrayerFeedAccountResolver,
 ) {
     @GetMapping
@@ -54,6 +55,12 @@ internal class PrayerFeedController(
     @ResponseStatus(HttpStatus.CREATED)
     fun answer(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewPrayerAnswer) =
         answers.publish(accounts.resolve(jwt), id, request)
+
+    @PutMapping("/{id}/answers/{answer}")
+    fun updateAnswer(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+        @PathVariable answer: Long, @RequestBody request: EditPrayerAnswer,
+    ) = answers.update(accounts.resolve(jwt), id, answer, request.body)
 
     @PutMapping("/{id}/answers/{answer}/reaction/{reaction}")
     fun reactToAnswer(
@@ -102,6 +109,12 @@ internal class PrayerFeedController(
         @RequestParam(required = false) before: Long?,
     ) = feed.prayerParticipants(accounts.resolve(jwt), id, before)
 
+    @GetMapping("/{id}/reposts")
+    fun reposts(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+        @RequestParam(required = false) before: Long?, @RequestParam(required = false) q: String?,
+    ) = topics.repostMembers(accounts.resolve(jwt), id, before, q)
+
     @GetMapping("/{id}/hearts")
     fun heartMembers(
         @AuthenticationPrincipal jwt: Jwt,
@@ -109,7 +122,9 @@ internal class PrayerFeedController(
         @RequestParam(required = false) comment: Long?,
         @RequestParam(required = false) before: Long?,
         @RequestParam(required = false) q: String?,
-    ) = feed.heartMembers(accounts.resolve(jwt), id, comment, before, q)
+        @RequestParam(required = false) answer: Long?,
+        @RequestParam(defaultValue = "HEART") reaction: AnswerReaction,
+    ) = feed.heartMembers(accounts.resolve(jwt), id, comment, before, q, answer, reaction)
 
     @PutMapping("/{id}/reaction")
     fun react(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewReaction) =

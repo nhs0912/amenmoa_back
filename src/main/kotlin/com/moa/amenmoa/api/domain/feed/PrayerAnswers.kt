@@ -9,6 +9,7 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 internal data class NewPrayerAnswer(val requestId: UUID, val body: String)
+internal data class EditPrayerAnswer(val body: String)
 internal enum class AnswerReaction { HEART, PRAY, PRAISE }
 internal data class PrayerAnswer(
     val id: String, val body: String, val createdAt: String,
@@ -40,6 +41,21 @@ internal class PrayerAnswers(
                 )
             }, account, topic, before ?: Long.MAX_VALUE, focus, focus,
         )
+    }
+
+    @Transactional
+    fun update(account: Long, topic: Long, answer: Long, body: String): PrayerAnswer {
+        topics.requireVisible(account, topic)
+        val text = body.trim()
+        if (text.length !in 1..2000) throw FeedFailure(HttpStatus.BAD_REQUEST, "기도 응답은 1~2000자로 작성해 주세요.")
+        val updated = jdbc.update(
+            "UPDATE prayer_topic_answers a JOIN prayer_feed_topics t ON t.id = a.topic_id SET a.body = ? WHERE t.id = ? AND a.id = ? AND t.author_id = ?",
+            text, topic, answer, account,
+        )
+        if (updated == 0) topics.requireAnswer(topic, answer).also {
+            throw FeedFailure(HttpStatus.NOT_FOUND, "기도 응답을 찾을 수 없어요.")
+        }
+        return list(account, topic, null, answer).single()
     }
 
     @Transactional

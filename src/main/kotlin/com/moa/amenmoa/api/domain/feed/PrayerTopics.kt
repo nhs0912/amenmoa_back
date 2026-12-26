@@ -113,23 +113,43 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         ) inaccessible()
     }
 
-    fun requireReadable(account: Long, id: Long, showHearts: Boolean = false) {
+    fun requireReadable(account: Long, id: Long, showHearts: Boolean = false, showShares: Boolean = false) {
         val visible = jdbc.query(
             """
             SELECT t.id FROM prayer_feed_topics t CROSS JOIN (SELECT CAST(? AS SIGNED) AS account_id) viewer
             WHERE t.id = ? AND (${accessFor(viewer)}) AND (? = FALSE OR t.hide_like_count = FALSE)
+              AND (? = FALSE OR t.hide_share_count = FALSE)
             """.trimIndent(),
-            { _, _ -> true }, account, id, showHearts,
+            { _, _ -> true }, account, id, showHearts, showShares,
         ).isNotEmpty()
         if (!visible) inaccessible()
     }
 
-    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?, query: String?): PrayerParticipantPage {
-        requireReadable(account, topic, showHearts = comment == null)
-        val source = if (comment == null) "prayer_topic_reactions h" else
-            "prayer_topic_comment_hearts h JOIN prayer_topic_comments c ON c.id = h.comment_id"
-        val condition = if (comment == null) "h.topic_id = ? AND h.reaction_code = 'HEART'" else "c.topic_id = ? AND c.id = ? AND h.reaction_code = 'HEART'"
-        val target: List<Long> = if (comment == null) listOf(topic) else listOf(topic, comment)
+    fun repostMembers(account: Long, topic: Long, before: Long?, query: String?): PrayerParticipantPage {
+        requireReadable(account, topic, showShares = true)
+        return members(account, before, query, "prayer_topic_reposts h", "h.topic_id = ?", listOf(topic))
+    }
+
+    fun heartMembers(
+        account: Long, topic: Long, comment: Long?, before: Long?, query: String?,
+        answer: Long?, reaction: AnswerReaction,
+    ): PrayerParticipantPage {
+        requireReadable(account, topic, showHearts = comment == null && answer == null)
+        return when {
+            comment != null -> members(account, before, query,
+                "prayer_topic_comment_hearts h JOIN prayer_topic_comments c ON c.id = h.comment_id",
+                "c.topic_id = ? AND c.id = ? AND h.reaction_code = 'HEART'", listOf(topic, comment))
+            answer != null -> members(account, before, query,
+                "prayer_answer_reactions h JOIN prayer_topic_answers r ON r.id = h.answer_id",
+                "r.topic_id = ? AND r.id = ? AND h.reaction = ?", listOf(topic, answer, reaction.name))
+            else -> members(account, before, query, "prayer_topic_reactions h",
+                "h.topic_id = ? AND h.reaction_code = ?", listOf(topic, reaction.name))
+        }
+    }
+
+    private fun members(
+        account: Long, before: Long?, query: String?, source: String, condition: String, target: List<Any>,
+    ): PrayerParticipantPage {
         val term = query.orEmpty().trim().removePrefix("@").take(50)
         val rows = jdbc.query(
             """
@@ -137,7 +157,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 a.id = ? AS mine, f.followed_id IS NOT NULL AS followed
             FROM $source JOIN accounts a ON a.id = h.account_id
             LEFT JOIN prayer_follows f ON f.follower_id = ? AND f.followed_id = a.id
-            WHERE $condition AND h.account_id < ?
+            WHERE $condition AND a.withdrawal_requested_at IS NULL AND h.account_id < ?
                 AND (? = '' OR LOCATE(?, a.nickname) > 0 OR LOCATE(?, a.name) > 0)
             ORDER BY h.account_id DESC LIMIT ?
             """.trimIndent(),

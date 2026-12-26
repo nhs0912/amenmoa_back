@@ -56,8 +56,8 @@ internal class PrayerFeed(
         topics.prayerParticipants(account, topic, before)
 
     @Transactional(readOnly = true)
-    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?, query: String?): PrayerParticipantPage =
-        topics.heartMembers(account, topic, comment, before, query)
+    fun heartMembers(account: Long, topic: Long, comment: Long?, before: Long?, query: String?, answer: Long?, reaction: AnswerReaction): PrayerParticipantPage =
+        topics.heartMembers(account, topic, comment, before, query, answer, reaction)
 
     @Transactional(readOnly = true)
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage {
