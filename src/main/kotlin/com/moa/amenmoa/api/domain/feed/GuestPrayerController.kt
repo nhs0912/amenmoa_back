@@ -30,7 +30,11 @@ internal class GuestPrayerController(private val jdbc: JdbcTemplate) {
     @GetMapping(produces = ["text/html;charset=UTF-8"])
     fun page(@PathVariable token: String): String {
         val data = topic(token)
-        return Regex("@(title|body)@").replace(template) { HtmlUtils.htmlEscape(data[it.groupValues[1]].toString()) }
+        val description = data["body"].toString().replace(Regex("\\s+"), " ").take(150)
+        val values = mapOf("title" to data["title"].toString(), "body" to data["body"].toString(), "description" to description, "token" to token)
+        return Regex("@(title|body|description|token)@").replace(template) {
+            HtmlUtils.htmlEscape(values.getValue(it.groupValues[1])).replace("\"", "&quot;").replace("'", "&#39;")
+        }
     }
 
     @Transactional
