@@ -242,6 +242,7 @@ class PrayerRecordsIntegrationTests {
         val now = Instant.now()
         val claims = JwtClaimsSet.builder()
             .issuer(auth.issuer).audience(listOf(auth.audience)).subject(account.toString())
+            .claim("sid", UUID.randomUUID().toString())
             .issuedAt(now).expiresAt(now.plusSeconds(60)).build()
         val header = JwsHeader.with(MacAlgorithm.HS256).build()
         return account to jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).tokenValue
