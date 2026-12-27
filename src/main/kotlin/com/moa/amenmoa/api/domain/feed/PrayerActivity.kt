@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
-internal data class ActivityGoal(val minutes: Int, val offsetMinutes: Int)
+internal data class ActivityGoal(val minutes: Int, val offsetMinutes: Int, val preserveMinutes: Boolean = false)
 internal data class ActivitySharing(val recipients: List<String> = emptyList(), val shareCalendar: Boolean = true)
 internal data class ActivitySharingUpdate(val recipients: List<String>, val shareCalendar: Boolean, val goal: ActivityGoal)
 internal data class PrayerCalendarDay(val seconds: Long, val goalMinutes: Int?)
@@ -36,13 +36,40 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
             { row, _ -> row.getBoolean(1) }, account).firstOrNull() ?: true,
     )
 
+    @Transactional(readOnly = true)
+    fun goal(account: Long): Map<String, Any> {
+        val current = jdbc.query(
+            "SELECT goal_minutes FROM prayer_activity_settings WHERE account_id = ?",
+            { row, _ -> row.getInt(1) }, account,
+        ).firstOrNull()
+        val history = goalHistory(account)
+        return mapOf(
+            "minutes" to (current ?: history.values.lastOrNull() ?: 0),
+            "history" to history.mapKeys { it.key.toString() },
+        )
+    }
+
+    private fun goalHistory(account: Long) = jdbc.query(
+        "SELECT effective_day, goal_minutes FROM prayer_daily_goals WHERE account_id = ? ORDER BY effective_day",
+        { row, _ -> row.getObject(1, LocalDate::class.java) to row.getInt(2) }, account,
+    ).toMap().toSortedMap()
+
     @Transactional
     fun saveSharing(account: Long, request: ActivitySharingUpdate): ActivitySharing {
         if (request.recipients.size > 2000) throw FeedFailure(HttpStatus.BAD_REQUEST, "알림 받을 팔로워를 확인해 주세요.")
         val recipients = request.recipients.map {
             it.toLongOrNull() ?: throw FeedFailure(HttpStatus.BAD_REQUEST, "알림 받을 팔로워를 확인해 주세요.")
         }.distinct()
-        saveGoal(account, request.goal)
+        if (request.goal.preserveMinutes) {
+            jdbc.update(
+                """INSERT IGNORE INTO prayer_activity_settings (account_id, goal_minutes, utc_offset_minutes)
+                   VALUES (?, COALESCE((SELECT goal_minutes FROM prayer_daily_goals WHERE account_id = ?
+                       ORDER BY effective_day DESC LIMIT 1), 0), ?)""",
+                account, account, request.goal.offsetMinutes.coerceIn(-720, 840),
+            )
+        } else {
+            saveGoal(account, request.goal)
+        }
         jdbc.update("UPDATE prayer_activity_settings SET share_calendar = ? WHERE account_id = ?", request.shareCalendar, account)
         jdbc.update("DELETE FROM prayer_goal_recipients WHERE account_id = ?", account)
         if (recipients.isNotEmpty()) jdbc.batchUpdate(
@@ -58,6 +85,11 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
     fun saveGoal(account: Long, goal: ActivityGoal) {
         if (goal.minutes !in 0..1440 || goal.offsetMinutes !in -720..840) {
             throw FeedFailure(HttpStatus.BAD_REQUEST, "하루 기도 목표를 확인해 주세요.")
+        }
+        if (goal.preserveMinutes) {
+            jdbc.update("UPDATE prayer_activity_settings SET utc_offset_minutes = ? WHERE account_id = ?",
+                goal.offsetMinutes, account)
+            return
         }
         jdbc.update(
             """
@@ -146,10 +178,7 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
             { row, _ -> row.getObject(1, LocalDate::class.java) to row.getLong(2) },
             minutes, member, LocalDateTime.ofInstant(Instant.now(), ZoneOffset.UTC),
         ).toMap()
-        val goals = jdbc.query(
-            "SELECT effective_day, goal_minutes FROM prayer_daily_goals WHERE account_id = ? ORDER BY effective_day",
-            { row, _ -> row.getObject(1, LocalDate::class.java) to row.getInt(2) }, member,
-        ).toMap().toSortedMap()
+        val goals = goalHistory(member)
         // The previous schema stored only the current goal and days with a sent alert.
         if (goals.isEmpty() && currentGoal > 0) goals[today] = currentGoal
         val milestones = jdbc.query(

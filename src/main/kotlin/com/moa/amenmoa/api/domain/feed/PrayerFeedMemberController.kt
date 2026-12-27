@@ -33,6 +33,9 @@ internal class PrayerFeedMemberController(
     fun saveActivitySharing(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ActivitySharingUpdate) =
         activity.saveSharing(accounts.resolve(jwt), request)
 
+    @GetMapping("/activity/goal")
+    fun activityGoal(@AuthenticationPrincipal jwt: Jwt) = activity.goal(accounts.resolve(jwt))
+
     @PutMapping("/activity/goal")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun saveActivityGoal(@AuthenticationPrincipal jwt: Jwt, @RequestBody goal: ActivityGoal) =
