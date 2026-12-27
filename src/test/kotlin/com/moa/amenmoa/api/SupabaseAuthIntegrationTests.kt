@@ -184,6 +184,29 @@ class SupabaseAuthIntegrationTests {
     }
 
     @Test
+    fun `expired contact proofs fail and only the replacement link works after resend`() {
+        val subject = UUID.randomUUID()
+        val owner = accessToken(subject, "", providers = listOf("kakao"))
+        val email = "expired-contact@example.test"
+        val path = "/me/contact-email"
+        Mockito.`when`(emailAvailability.isAvailable(email)).thenReturn(true)
+        fun send() = request("POST", "$path/request", owner, json.writeValueAsString(mapOf("email" to email)))
+        fun verify(proof: Map<String, String>) = request("POST", "$path/verify", owner, json.writeValueAsString(proof))
+        assertEquals(204, send().statusCode())
+        val original = Mockito.mockingDetails(contactEmailDelivery).invocations.single()
+        val code = original.getArgument<String>(1)
+        val oldLink = mapOf("linkToken" to original.getArgument<String>(2))
+        jdbc.update("UPDATE accounts SET contact_email_code_sent_at=UTC_TIMESTAMP(6)-INTERVAL 11 MINUTE WHERE supabase_user_id=?", subject.toString())
+        assertEquals(400, verify(oldLink).statusCode())
+        assertEquals(400, verify(mapOf("email" to email, "code" to code)).statusCode())
+        assertEquals(204, send().statusCode())
+        assertEquals(400, verify(oldLink).statusCode())
+        val replacement = Mockito.mockingDetails(contactEmailDelivery).invocations.last().getArgument<String>(2)
+        assertEquals(204, verify(mapOf("linkToken" to replacement)).statusCode())
+        assertEquals(email, json.readTree(request("GET", "/me", owner).body()).path("contactEmail").stringValue())
+    }
+
+    @Test
     fun `contact link only verifies for its owner once`() {
         val owner = accessToken(UUID.randomUUID(), "", providers = listOf("kakao"))
         val other = accessToken(UUID.randomUUID(), "", providers = listOf("kakao"))
