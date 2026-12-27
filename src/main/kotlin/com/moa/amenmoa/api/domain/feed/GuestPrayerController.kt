@@ -21,7 +21,7 @@ internal class GuestPrayerController(private val jdbc: JdbcTemplate) {
         if (!token.matches(Regex("[A-F0-9]{32}"))) throw ResponseStatusException(HttpStatus.NOT_FOUND)
         val sql = """
             SELECT t.id, t.title, t.body FROM prayer_feed_topics t JOIN accounts a ON a.id = t.author_id
-            WHERE t.share_token = ? AND (t.visibility = 'PUBLIC' OR t.shared_until > UTC_TIMESTAMP(6)) AND a.withdrawal_requested_at IS NULL
+            WHERE t.share_token = ? AND t.visibility <> 'GROUP' AND (t.visibility = 'PUBLIC' OR t.shared_until > UTC_TIMESTAMP(6)) AND a.withdrawal_requested_at IS NULL
         """.trimIndent()
         return jdbc.queryForList(sql + if (lock) " FOR SHARE" else "", token).singleOrNull()
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)

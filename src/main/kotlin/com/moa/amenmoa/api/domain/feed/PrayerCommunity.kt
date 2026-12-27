@@ -53,12 +53,13 @@ internal data class RoomAudience(val guests: Map<String, String>, val groupIds: 
 @Service
 internal class PrayerCommunity(
     private val jdbc: JdbcTemplate,
-    private val feed: PrayerFeed,
+    private val requests: GroupRequests,
     private val notifications: PrayerNotifications,
 ) {
     fun publicGroups(viewer: Long): List<FeedGroup> = jdbc.query(
         """
-        SELECT g.id, g.name, EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN') AS can_delete
+        SELECT g.id, g.name, EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN') AS can_delete,
+            EXISTS (SELECT 1 FROM prayer_group_requests r WHERE r.group_id = g.id AND r.account_id = ? AND r.pending = 1) AS pending
         FROM prayer_groups g
         WHERE g.is_public AND NOT EXISTS (
             SELECT 1 FROM prayer_group_members m WHERE m.group_id = g.id AND m.account_id = ?
@@ -66,23 +67,18 @@ internal class PrayerCommunity(
         ORDER BY g.id DESC LIMIT 50
         """.trimIndent(),
         { row, _ -> FeedGroup(row.getString("id"), row.getString("name"), null, public = true, joined = false,
-            canDelete = row.getBoolean("can_delete")) },
-        viewer, viewer,
+            canDelete = row.getBoolean("can_delete"), pending = row.getBoolean("pending")) },
+        viewer, viewer, viewer,
     )
 
     @Transactional
     fun joinPublicGroup(viewer: Long, group: Long) {
         val available = jdbc.query(
-            "SELECT id FROM prayer_groups WHERE id = ? AND is_public FOR SHARE",
+            "SELECT id FROM prayer_groups WHERE id = ? AND is_public FOR UPDATE",
             { row, _ -> row.getLong(1) }, group,
         ).isNotEmpty()
         if (!available) unavailableGroup()
-        jdbc.update(
-            "UPDATE prayer_group_invitations SET decision = 'ACCEPTED' WHERE group_id = ? AND account_id = ? AND decision IS NULL",
-            group, viewer,
-        )
-        feed.addMembership(viewer, group)
-        notifications.markInvitationRead(viewer, group)
+        requests.submit(viewer, group)
     }
 
     @Transactional
@@ -107,6 +103,7 @@ internal class PrayerCommunity(
 
     @Transactional
     fun decideInvitation(viewer: Long, group: Long, request: InvitationDecision) {
+        requests.lock(group)
         val status = if (request.accept) "ACCEPTED" else "DECLINED"
         val invitation = jdbc.query(
             "SELECT COALESCE(decision, 'PENDING') FROM prayer_group_invitations WHERE group_id = ? AND account_id = ? FOR UPDATE",
@@ -117,7 +114,7 @@ internal class PrayerCommunity(
             return
         }
         if (invitation != "PENDING") throw FeedFailure(HttpStatus.CONFLICT, "이미 응답한 초대예요.")
-        if (request.accept) feed.addMembership(viewer, group)
+        if (request.accept) return requests.submit(viewer, group)
         jdbc.update("UPDATE prayer_group_invitations SET decision = ? WHERE group_id = ? AND account_id = ?", status, group, viewer)
         notifications.markInvitationRead(viewer, group)
     }

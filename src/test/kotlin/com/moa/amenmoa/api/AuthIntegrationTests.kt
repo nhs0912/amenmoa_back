@@ -184,6 +184,9 @@ class AuthIntegrationTests {
 		assertEquals(groupId, retriedGroup.path("id").stringValue())
 		request("POST", "$path/following", 204, mapOf("nickname" to "피드작성자"), follower)
 		request("POST", "$path/groups/join", 204, mapOf("inviteCode" to invite), follower)
+		assertEquals(0, request("GET", "$path/groups", 200, token = follower).json().size())
+		val pending = request("GET", "$path/group-requests?received=true", 200, token = author).json()[0]
+		request("PUT", "$path/groups/$groupId/requests/${pending.path("id").stringValue()}", 204, mapOf("approve" to true), author)
 		val memberGroups = request("GET", "$path/groups", 200, token = follower).json()
 		assertTrue(memberGroups[0].path("inviteCode").isNull)
 
@@ -329,6 +332,14 @@ class AuthIntegrationTests {
 		request("PUT", invite, 204, mapOf("accept" to true), invited)
 		request("PUT", invite, 204, mapOf("accept" to true), invited)
 		assertEquals(0, request("GET", "$path/group-invitations", 200, token = invited).json().size())
+		val requests = "$path/group-requests"
+		fun received() = request("GET", "$requests?received=true", 200, token = owner).json()
+		assertEquals(1, received().size())
+		val decision = "$path/groups/$id/requests/${received()[0].path("id").stringValue()}"
+		request("GET", "$path/groups/$id/topics", 404, token = invited)
+		request("PUT", decision, 404, mapOf("approve" to true), invited)
+		request("PUT", decision, 204, mapOf("approve" to true), owner)
+		request("PUT", decision, 409, mapOf("approve" to false), owner)
 		assertEquals(id, request("GET", "$path/groups", 200, token = invited).json()[0].path("id").stringValue())
 
 		val announcementPath = "$path/groups/$id/announcements"
@@ -357,7 +368,34 @@ class AuthIntegrationTests {
 		assertEquals(0, request("GET", rooms, 200, token = owner).json()[0].path("activeCount").intValue())
 		assertEquals(id, request("GET", "$path/groups/discover", 200, token = outsider).json()[0].path("id").stringValue())
 		request("POST", "$path/groups/$id/membership", 204, token = outsider)
+		val join = "$path/groups/$id/membership"
+		fun myStatus() = request("GET", requests, 200, token = outsider).json()[0].path("status").stringValue()
+		fun latestAlert() = request("GET", "$path/notifications", 200, token = outsider).json().path("items")[0].path("kind").stringValue()
+		request("POST", join, 204, token = outsider)
+		assertEquals("PENDING", myStatus())
+		assertEquals(2, received().size())
+		assertEquals(0, request("GET", "$requests?received=true", 200, token = outsider).json().size())
+		val card = request("POST", path, 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "Members only", "visibility" to "GROUP", "groupId" to id,
+		), owner).json().path("id").stringValue()
+		request("GET", "$path/$card", 404, token = outsider)
+		request("GET", "$path/groups/$id/topics", 404, token = outsider)
+		request("PUT", "$path/groups/$id/requests/${received()[0].path("id").stringValue()}", 204, mapOf("approve" to false), owner)
+		assertEquals("REJECTED", myStatus())
+		assertEquals("GROUP_REJECTED", latestAlert())
+		request("POST", join, 204, token = outsider)
+		request("PUT", "$path/groups/$id/requests/${received()[0].path("id").stringValue()}", 204, mapOf("approve" to true), owner)
+		assertEquals("APPROVED", myStatus())
+		assertEquals("GROUP_APPROVED", latestAlert())
+		request("GET", "$path/$card", 200, token = outsider)
 		assertEquals(roomId, request("GET", rooms, 200, token = outsider).json()[0].path("id").stringValue())
+		val remove = "$path/groups/$id/members/$outsiderId"
+		request("DELETE", remove, 404, token = invited)
+		request("DELETE", remove, 204, token = owner)
+		assertEquals("REMOVED", myStatus())
+		assertEquals("GROUP_REMOVED", latestAlert())
+		request("GET", "$path/$card", 404, token = outsider)
+		request("GET", "$rooms/$roomId", 404, token = outsider)
 		val roomPath = "$rooms/$roomId"
 		val edit = mapOf("requestId" to UUID.randomUUID().toString(), "title" to "수정한 기도방", "goalMinutes" to 45)
 		request("GET", "$roomPath/audience", 404, token = invited)
@@ -661,6 +699,11 @@ class AuthIntegrationTests {
 		request("PUT", read, 204, token = reader)
 		assertEquals(0, unread(reader))
 		request("PUT", "$feed/group-invitations/$group", 204, mapOf("accept" to true), reader)
+		assertEquals("GROUP_REQUEST", items(owner)[0].path("kind").stringValue())
+		val entry = request("GET", "$feed/group-requests?received=true", 200, token = owner).json()[0]
+		request("PUT", "$feed/groups/$group/requests/${entry.path("id").stringValue()}", 204, mapOf("approve" to true), owner)
+		assertEquals("GROUP_APPROVED", items(reader)[0].path("kind").stringValue())
+		request("PUT", "$inbox/read", 204, token = reader)
 
 		val defaults = request("GET", "$inbox/preferences", 200, token = reader).json()
 		assertTrue(defaults.path("groupInvite").asBoolean())

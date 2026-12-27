@@ -57,7 +57,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             FeedSource.ALL -> accessFor(viewer)
             FeedSource.FOLLOWING -> "(${followerAccess(viewer)}) OR (${friendAccess(viewer)})"
             FeedSource.GROUPS -> groupAccess(viewer)
-            FeedSource.MINE -> "t.author_id = $viewer"
+            FeedSource.MINE -> "t.author_id = $viewer AND (${accessFor(viewer)})"
             FeedSource.SAVED -> "(${accessFor(viewer)}) AND ${hasInteraction("prayer_topic_bookmarks")}"
             FeedSource.LIKED -> "(${accessFor(viewer)}) AND " +
                 hasInteraction("prayer_topic_reactions", "AND i.reaction_code = 'HEART'")
@@ -67,7 +67,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
     }
 
     fun memberTopics(account: Long, author: Long, before: Long?): FeedPage =
-        if (account == author) page(account, before, "t.author_id = ?", author)
+        if (account == author) page(account, before, "t.author_id = ? AND (${accessFor(viewer)})", author)
         else page(account, before, "t.author_id = ? AND t.visibility IN ('FOLLOWERS', 'FRIENDS') AND (${accessFor(viewer)})", author)
 
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage =
@@ -335,7 +335,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         """.trimIndent()
 
         fun accessFor(account: String) =
-            "t.author_id = $account OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${friendAccess(account)} OR ${groupAccess(account)}"
+            "(t.author_id = $account AND t.visibility <> 'GROUP') OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${friendAccess(account)} OR ${groupAccess(account)}"
 
         fun hasInteraction(table: String, condition: String = "") =
             "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer $condition)"

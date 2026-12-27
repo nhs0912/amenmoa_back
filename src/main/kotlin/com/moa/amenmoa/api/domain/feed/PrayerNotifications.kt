@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, TAG_COMMENT, TAG_REACTION, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
+internal enum class NotificationKind { GROUP_REQUEST, GROUP_APPROVED, GROUP_REJECTED, GROUP_REMOVED, GROUP_INVITE, COMMENT, TAG_COMMENT, TAG_REACTION, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -346,6 +346,16 @@ internal class PrayerNotifications(
     }
 
     // The originating change, inbox item, and delivery requests commit together.
+    fun groupActivity(recipient: Long, group: Long, request: Long, kind: NotificationKind) {
+        val inserted = jdbc.update(
+            """
+            INSERT IGNORE INTO prayer_notifications (account_id, kind, target_id, group_id, created_at)
+            VALUES (?, ?, ?, ?, UTC_TIMESTAMP(6))
+            """.trimIndent(), recipient, kind.name, request, group,
+        )
+        if (inserted != 0) queueDelivery(recipient, kind, request)
+    }
+
     fun groupInvited(group: Long, recipient: Long) {
         val inserted = jdbc.update(
             """
@@ -470,6 +480,10 @@ internal class PrayerNotifications(
         """
         const val pushEnabled = """
             CASE n.kind
+                WHEN 'GROUP_REQUEST' THEN COALESCE(p.group_invite, TRUE)
+                WHEN 'GROUP_APPROVED' THEN COALESCE(p.group_invite, TRUE)
+                WHEN 'GROUP_REJECTED' THEN COALESCE(p.group_invite, TRUE)
+                WHEN 'GROUP_REMOVED' THEN COALESCE(p.group_invite, TRUE)
                 WHEN 'GROUP_INVITE' THEN COALESCE(p.group_invite, TRUE)
                 WHEN 'ROOM_START' THEN COALESCE(p.room_start, TRUE)
                 WHEN 'ROOM_INVITE' THEN COALESCE(p.room_invite, TRUE)
@@ -503,7 +517,7 @@ internal class PrayerNotifications(
             LEFT JOIN accounts heart_actor ON heart_actor.id = heart_event.actor_id AND heart_actor.withdrawal_requested_at IS NULL
         """
         val visible = """
-            (g.id IS NOT NULL)
+            (g.id IS NOT NULL AND (n.kind <> 'GROUP_REQUEST' OR g.owner_id = n.account_id))
             OR (t.id IS NOT NULL AND (${PrayerTopics.accessFor("n.account_id")})
                 AND (n.kind NOT IN ('TOPIC_HEART', 'TAG_REACTION') OR heart_actor.nickname IS NOT NULL)
                 AND (n.kind <> 'TOPIC_TIMER_FINISH' OR finish_actor.nickname IS NOT NULL))

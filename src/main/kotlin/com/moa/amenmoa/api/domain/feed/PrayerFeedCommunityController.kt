@@ -19,9 +19,24 @@ import org.springframework.web.bind.annotation.RestController
 @RequestMapping(PRAYER_FEED_PATH)
 internal class PrayerFeedCommunityController(
     private val feed: PrayerFeed,
+    private val requests: GroupRequests,
     private val community: PrayerCommunity,
     private val accounts: PrayerFeedAccountResolver,
 ) {
+    @GetMapping("/group-requests")
+    fun groupRequests(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "false") received: Boolean) =
+        requests.list(accounts.resolve(jwt), received)
+
+    @PutMapping("/groups/{group}/requests/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun decide(@AuthenticationPrincipal jwt: Jwt, @PathVariable group: Long, @PathVariable id: Long,
+               @RequestBody decision: GroupDecision) = requests.decide(accounts.resolve(jwt), group, id, decision.approve)
+
+    @DeleteMapping("/groups/{group}/members/{member}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun remove(@AuthenticationPrincipal jwt: Jwt, @PathVariable group: Long, @PathVariable member: Long) =
+        requests.remove(accounts.resolve(jwt), group, member)
+
     @DeleteMapping("/groups/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun deleteGroup(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: DeleteGroup) =

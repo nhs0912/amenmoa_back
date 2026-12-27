@@ -16,7 +16,7 @@ import java.util.UUID
 
 internal data class FollowedPerson(val id: String, val nickname: String)
 internal data class GroupMember(val id: String, val nickname: String?, val name: String?, val owner: Boolean, val mine: Boolean)
-internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true, val canDelete: Boolean = false)
+internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true, val canDelete: Boolean = false, val pending: Boolean = false)
 internal data class FeedMember(
     val id: String,
     val userName: String,
@@ -39,6 +39,7 @@ internal class PrayerFeed(
     private val topics: PrayerTopics,
     private val notifications: PrayerNotifications,
     private val mentions: PrayerMentions,
+    private val requests: GroupRequests,
 ) {
     @Transactional(readOnly = true)
     fun timeline(account: Long, source: FeedSource, before: Long?): FeedPage =
@@ -71,6 +72,9 @@ internal class PrayerFeed(
     fun externalShare(account: Long, id: Long, enable: Boolean): Map<String, String> {
         topics.requireOwner(account, id)
         if (enable) {
+            if (jdbc.queryForObject("SELECT visibility FROM prayer_feed_topics WHERE id = ?", String::class.java, id) == "GROUP") {
+                invalid("모임 기도제목은 모임 멤버만 볼 수 있어요.")
+            }
             jdbc.update(
                 """
                 UPDATE prayer_feed_topics
@@ -442,6 +446,9 @@ internal class PrayerFeed(
         if (!owned) throw FeedFailure(HttpStatus.FORBIDDEN, "모임장만 권한을 넘길 수 있어요.")
         if (!isGroupMember(successor, group, lock = true)) invalid("가입한 모임 멤버만 모임장이 될 수 있어요.")
         jdbc.update("UPDATE prayer_groups SET owner_id = ?, request_id = UUID() WHERE id = ?", successor, group)
+        jdbc.query("SELECT id FROM prayer_group_requests WHERE group_id = ? AND status = 'PENDING' FOR UPDATE",
+            { row, _ -> row.getLong(1) }, group,
+        ).forEach { notifications.groupActivity(successor, group, it, NotificationKind.GROUP_REQUEST) }
     }
 
     @Transactional
@@ -501,20 +508,25 @@ internal class PrayerFeed(
             (code.take(4) + "-" + code.drop(4)).uppercase(Locale.ROOT)
         } else code
         val id = jdbc.query(
-            "SELECT id FROM prayer_groups WHERE $column = ? FOR SHARE",
+            "SELECT id FROM prayer_groups WHERE $column = ? FOR UPDATE",
             { row, _ -> row.getLong("id") }, normalized,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "초대 코드에 해당하는 모임이 없어요.")
-        addMembership(account, id)
-        notifications.markInvitationRead(account, id)
+        requests.submit(account, id)
     }
 
+    @Transactional
     fun leave(account: Long, group: Long) {
+        requests.lock(group)
         val removed = jdbc.update(
             """
             DELETE m FROM prayer_group_members m JOIN prayer_groups g ON g.id = m.group_id
             WHERE m.account_id = ? AND g.id = ? AND g.owner_id <> ?
             """.trimIndent(),
             account, group, account,
+        )
+        if (removed != 0) jdbc.update(
+            "UPDATE prayer_group_requests SET status = 'LEFT', updated_at = UTC_TIMESTAMP(6) WHERE account_id = ? AND group_id = ? AND status = 'APPROVED'",
+            account, group,
         )
         if (removed == 0 && jdbc.queryForObject(
                 "SELECT COUNT(*) FROM prayer_groups WHERE id = ? AND owner_id = ?",
@@ -523,7 +535,7 @@ internal class PrayerFeed(
         ) invalid("모임장은 이 화면에서 모임을 나갈 수 없어요.")
     }
 
-    fun addMembership(account: Long, group: Long) {
+    private fun addMembership(account: Long, group: Long) {
         jdbc.update(
             """
             INSERT INTO prayer_group_members (account_id, group_id) VALUES (?, ?)
