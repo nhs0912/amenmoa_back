@@ -470,6 +470,18 @@ class AuthIntegrationTests {
 		assertEquals(id, topic.path("topicId").stringValue())
 		assertEquals(2, topic.path("participants").intValue())
 		assertEquals(170, topic.path("seconds").intValue())
+		val comment = request("POST", "$feed/$id/comments", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "body" to "Praying",
+		), outsider).json().path("id").stringValue()
+		assertEquals("TAG_COMMENT", items(reader)[0].path("kind").stringValue())
+		assertEquals(comment, items(reader)[0].path("commentId").stringValue())
+		for (code in listOf("PRAY", "PRAISE", "HEART")) {
+			request("PUT", "$feed/$id/reaction", 200, mapOf("type" to code), outsider)
+		}
+		assertEquals(4, items(reader).size())
+		assertEquals("TAG_REACTION", items(reader)[0].path("kind").stringValue())
+		assertEquals("TOPIC_HEART", items(author)[0].path("kind").stringValue())
+		assertEquals(0, items(outsider).size())
 		request("PUT", "$feed/$id/settings", 200, mapOf("visibility" to "PRIVATE"), author)
 		assertEquals(0, request("GET", digestUrl, 200, token = reader).json().path("topics").size())
 		assertEquals(1, items(reader).size())

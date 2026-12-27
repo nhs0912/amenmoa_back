@@ -49,7 +49,7 @@ internal class PrayerMentions(
         for (removed in previous - recipients) {
             jdbc.update("DELETE FROM prayer_topic_mentions WHERE topic_id = ? AND account_id = ?", topic, removed)
             jdbc.update(
-                "DELETE FROM prayer_notifications WHERE kind = 'MENTION' AND topic_id = ? AND account_id = ?",
+                "DELETE FROM prayer_notifications WHERE kind IN ('MENTION', 'TAG_COMMENT', 'TAG_REACTION') AND topic_id = ? AND account_id = ?",
                 topic, removed,
             )
         }

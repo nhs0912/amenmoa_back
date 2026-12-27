@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-internal enum class NotificationKind { GROUP_INVITE, COMMENT, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
+internal enum class NotificationKind { GROUP_INVITE, COMMENT, TAG_COMMENT, TAG_REACTION, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -203,32 +203,46 @@ internal class PrayerNotifications(
         )
     }
 
-    fun topicHeartAdded(actor: Long, topic: Long) {
-        val inserted = jdbc.update(
-            """
-            INSERT IGNORE INTO prayer_topic_heart_events (topic_id, actor_id)
-            SELECT t.id, actor.id FROM prayer_feed_topics t
-            JOIN accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
-            JOIN accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
-            LEFT JOIN prayer_notification_preferences p ON p.account_id = author.id
-            WHERE t.id = ? AND author.id <> actor.id AND COALESCE(p.heart_alerts, TRUE)
-            """.trimIndent(), actor, topic,
-        )
-        if (inserted == 0) return
-        val (event, recipient) = jdbc.queryForObject(
-            """
-            SELECT h.id, t.author_id FROM prayer_topic_heart_events h
-            JOIN prayer_feed_topics t ON t.id = h.topic_id
-            WHERE h.topic_id = ? AND h.actor_id = ?
-            """.trimIndent(), { row, _ -> row.getLong(1) to row.getLong(2) }, topic, actor,
-        )
-        jdbc.update(
-            """
-            INSERT INTO prayer_notifications (account_id, kind, target_id, topic_id, heart_event_id, created_at)
-            VALUES (?, 'TOPIC_HEART', ?, ?, ?, UTC_TIMESTAMP(6))
-            """.trimIndent(), recipient, event, topic, event,
-        )
-        queueDelivery(recipient, NotificationKind.TOPIC_HEART, event)
+    // Only explicit @tags subscribe to activity. A mention in prose is not a subscription.
+    private fun taggedReaders(topic: Long, actor: Long): List<Long> = jdbc.query(
+        """
+        SELECT m.account_id FROM prayer_topic_mentions m
+        JOIN prayer_feed_topics t ON t.id = m.topic_id
+        JOIN accounts a ON a.id = m.account_id AND a.withdrawal_requested_at IS NULL
+        JOIN prayer_topic_tags tag ON tag.topic_id = t.id AND tag.tag_key = CONCAT('@', a.nickname_key)
+        LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
+        WHERE m.topic_id = ? AND m.account_id <> ? AND COALESCE(p.mentions, TRUE)
+          AND (${PrayerTopics.accessFor("m.account_id")})
+        """.trimIndent(), { row, _ -> row.getLong(1) }, topic, actor,
+    )
+
+    fun topicReactionAdded(actor: Long, topic: Long, code: String) {
+        val recipients = taggedReaders(topic, actor).associateWith { NotificationKind.TAG_REACTION }.toMutableMap()
+        if (code == "HEART") {
+            jdbc.query(
+                """
+                SELECT a.id FROM prayer_feed_topics t JOIN accounts a ON a.id = t.author_id
+                LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
+                WHERE t.id = ? AND a.id <> ? AND a.withdrawal_requested_at IS NULL AND COALESCE(p.heart_alerts, TRUE)
+                """.trimIndent(), { row, _ -> row.getLong(1) }, topic, actor,
+            ).forEach { recipients[it] = NotificationKind.TOPIC_HEART }
+        }
+        if (recipients.isEmpty()) return
+        // Reuse the per-topic, per-actor event, but deduplicate separately for each recipient.
+        jdbc.update("INSERT IGNORE INTO prayer_topic_heart_events (topic_id, actor_id) VALUES (?, ?)", topic, actor)
+        val event = jdbc.queryForObject(
+            "SELECT id FROM prayer_topic_heart_events WHERE topic_id = ? AND actor_id = ? FOR SHARE",
+            Long::class.java, topic, actor,
+        )!!
+        for ((recipient, kind) in recipients) {
+            val inserted = jdbc.update(
+                """
+                INSERT IGNORE INTO prayer_notifications (account_id, kind, target_id, topic_id, heart_event_id, created_at)
+                VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
+                """.trimIndent(), recipient, kind.name, event, topic, event,
+            )
+            if (inserted != 0) queueDelivery(recipient, kind, event)
+        }
     }
 
     fun followerAdded(follower: Long, recipient: Long) {
@@ -349,6 +363,7 @@ internal class PrayerNotifications(
             jdbc.queryForObject("SELECT author_id FROM prayer_topic_comments WHERE id = ?", Long::class.java, it)
         }
         val recipients = mutableMapOf(owner to NotificationKind.COMMENT)
+        for (reader in taggedReaders(topic, actor)) recipients.putIfAbsent(reader, NotificationKind.TAG_COMMENT)
         if (parentAuthor != null) recipients[parentAuthor] = NotificationKind.REPLY
         recipients.remove(actor)
         for ((recipient, kind) in recipients) {
@@ -458,6 +473,8 @@ internal class PrayerNotifications(
                 WHEN 'GROUP_INVITE' THEN COALESCE(p.group_invite, TRUE)
                 WHEN 'ROOM_START' THEN COALESCE(p.room_start, TRUE)
                 WHEN 'ROOM_INVITE' THEN COALESCE(p.room_invite, TRUE)
+                WHEN 'TAG_COMMENT' THEN COALESCE(p.mentions, TRUE) AND COALESCE(p.comments, TRUE)
+                WHEN 'TAG_REACTION' THEN COALESCE(p.mentions, TRUE) AND COALESCE(p.heart_alerts, TRUE)
                 WHEN 'MENTION' THEN COALESCE(p.mentions, TRUE)
                 WHEN 'MENTION_DIGEST' THEN COALESCE(p.mention_digest, TRUE)
                 WHEN 'FOLLOW' THEN COALESCE(p.follow_alerts, TRUE)
@@ -488,7 +505,7 @@ internal class PrayerNotifications(
         val visible = """
             (g.id IS NOT NULL)
             OR (t.id IS NOT NULL AND (${PrayerTopics.accessFor("n.account_id")})
-                AND (n.kind <> 'TOPIC_HEART' OR heart_actor.nickname IS NOT NULL)
+                AND (n.kind NOT IN ('TOPIC_HEART', 'TAG_REACTION') OR heart_actor.nickname IS NOT NULL)
                 AND (n.kind <> 'TOPIC_TIMER_FINISH' OR finish_actor.nickname IS NOT NULL))
             OR (r.id IS NOT NULL AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
             OR dg.id IS NOT NULL

@@ -53,7 +53,7 @@ internal class PrayerTopicInteractions(
                 "UPDATE prayer_topic_reactions SET reaction_code = ? WHERE topic_id = ? AND account_id = ? AND reaction_code <> ?",
                 code, id, account, code,
             ) != 0
-            if (changed && code == "HEART") notifications.topicHeartAdded(account, id)
+            if (changed) notifications.topicReactionAdded(account, id, code)
         }
         return topics.byId(account, id)
     }
