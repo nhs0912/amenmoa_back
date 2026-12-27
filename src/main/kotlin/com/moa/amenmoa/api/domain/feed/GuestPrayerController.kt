@@ -60,7 +60,7 @@ internal class GuestPrayerController(private val jdbc: JdbcTemplate) {
         if (input.seconds !in 1..14400) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         val keys = arrayOf(id, input.guest.toString(), input.session.toString())
         // A retry after a lost response must return the original duration.
-        jdbc.update(
+        val recorded = jdbc.update(
             """
             UPDATE guest_prayers SET total_seconds = total_seconds + ?, last_seconds = ?
             WHERE topic_id = ? AND guest = ? AND session_id = ? AND last_seconds IS NULL
@@ -68,6 +68,10 @@ internal class GuestPrayerController(private val jdbc: JdbcTemplate) {
             """.trimIndent(),
             input.seconds, input.seconds, *keys, input.seconds,
         )
+        if (recorded == 1) {
+            jdbc.update("""INSERT INTO guest_prayer_events(topic_id,guest,seconds,finished_at)
+                VALUES (?,?,?,UTC_TIMESTAMP(6))""", id, input.guest.toString(), input.seconds)
+        }
         val seconds = jdbc.queryForList(
             "SELECT last_seconds FROM guest_prayers WHERE topic_id = ? AND guest = ? AND session_id = ?",
             *keys,
