@@ -70,12 +70,12 @@ internal class PrayerFeedNotificationController(
     @PutMapping("/notifications/subscription")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun subscribePush(@AuthenticationPrincipal jwt: Jwt, @RequestBody registration: PushRegistration) =
-        webPush.subscribe(accounts.resolve(jwt), registration)
+        webPush.subscribe(accounts.resolve(jwt), registration, jwt.sessionKey())
 
     @PutMapping("/notifications/subscription/keys")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun updatePushKeys(@AuthenticationPrincipal jwt: Jwt, @RequestBody registration: PushRegistration) =
-        webPush.updateKeys(accounts.resolve(jwt), registration)
+        webPush.updateKeys(accounts.resolve(jwt), registration, jwt.sessionKey())
 
     @DeleteMapping("/notifications/subscription")
     @ResponseStatus(HttpStatus.NO_CONTENT)

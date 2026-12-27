@@ -17,6 +17,7 @@ internal class AdminController(
     private val accounts: PrayerFeedAccountResolver,
     private val feed: PrayerFeed,
     private val auth: com.moa.amenmoa.api.global.security.AuthModeProperties,
+    private val sessions: DeviceSessions,
     private val diagnostics: ApiDiagnostics,
     private val json: tools.jackson.databind.json.JsonMapper,
 ) {
@@ -29,6 +30,32 @@ internal class AdminController(
 
     private fun count(sql: String, vararg args: Any) =
         jdbc.queryForObject(sql, Long::class.java, *args) ?: 0L
+
+    @GetMapping("/security")
+    fun security(@AuthenticationPrincipal jwt: Jwt): Map<String, Any> {
+        admin(jwt)
+        val activity = diagnostics.summary()
+        return mapOf(
+            "since" to diagnostics.since,
+            "success" to activity.sumOf { it.successes },
+            "failed" to activity.sumOf { it.attempts - it.successes },
+            "active" to count("SELECT COUNT(*) FROM device_sessions WHERE revoked IS NULL AND last_seen>?", System.currentTimeMillis()-900000),
+            "devices" to jdbc.queryForList(
+                """SELECT CAST(d.id AS CHAR) AS id, a.nickname, d.device, d.last_seen AS lastSeen,
+                    d.revoked FROM device_sessions d JOIN accounts a ON d.subject_id=a.supabase_user_id
+                    ORDER BY d.last_seen DESC LIMIT 100"""),
+        )
+    }
+
+    @PostMapping("/security/{id}/revoke")
+    fun revoke(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) {
+        val actor = admin(jwt)
+        val sub = jdbc.query("SELECT subject_id FROM device_sessions WHERE id=? AND revoked IS NULL",
+            { row, _ -> row.getString(1) }, id).firstOrNull() ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        if (sub == jwt.subject) throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        jdbc.update("INSERT INTO admin_actions(actor_id,resource,target_id,created_at) VALUES (?, 'session', ?, UTC_TIMESTAMP())", actor, id)
+        sessions.revoke(sub, id)
+    }
 
     @GetMapping("/country-activity")
     fun activity(@AuthenticationPrincipal jwt: Jwt): Map<String, Any> {

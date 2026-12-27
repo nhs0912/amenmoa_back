@@ -79,6 +79,7 @@ internal class AccountWithdrawalBatch(
             }
         }
         jdbc.update("DELETE FROM auth_login_history WHERE account_id = ?", id)
+        jdbc.update("DELETE FROM device_sessions WHERE subject_id = (SELECT supabase_user_id FROM accounts WHERE id = ?)", id)
         jdbc.update("DELETE FROM accounts WHERE id = ?", id)
     }
 

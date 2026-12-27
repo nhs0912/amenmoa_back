@@ -37,32 +37,32 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
 
     fun publicKey(): String = keys.first
 
-    fun subscribe(account: Long, registration: PushRegistration) {
+    fun subscribe(account: Long, registration: PushRegistration, session: String? = null) {
         requireEndpoint(registration.endpoint)
         validateKeys(registration)
         jdbc.update(
             """
             INSERT INTO web_push_subscriptions
-                (endpoint_hash, endpoint, account_id, delivered_through, retry_after, p256dh, auth_secret)
-            VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?) AS subscription
+                (endpoint_hash, endpoint, account_id, delivered_through, retry_after, p256dh, auth_secret, session_id)
+            VALUES (?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, ?, ?) AS subscription
             ON DUPLICATE KEY UPDATE
                 p256dh = IF(web_push_subscriptions.account_id = subscription.account_id,
                     COALESCE(subscription.p256dh, web_push_subscriptions.p256dh), subscription.p256dh),
                 auth_secret = IF(web_push_subscriptions.account_id = subscription.account_id,
                     COALESCE(subscription.auth_secret, web_push_subscriptions.auth_secret), subscription.auth_secret),
-                account_id = subscription.account_id
+                account_id = subscription.account_id, session_id = subscription.session_id
             """.trimIndent(),
-            digest(registration.endpoint), registration.endpoint, account, registration.p256dh, registration.auth,
+            digest(registration.endpoint), registration.endpoint, account, registration.p256dh, registration.auth, session,
         )
     }
 
-    fun updateKeys(account: Long, registration: PushRegistration) {
+    fun updateKeys(account: Long, registration: PushRegistration, session: String? = null) {
         requireEndpoint(registration.endpoint)
         validateKeys(registration)
         if (registration.p256dh == null) return
         jdbc.update(
-            "UPDATE web_push_subscriptions SET p256dh = ?, auth_secret = ? WHERE endpoint_hash = ? AND account_id = ?",
-            registration.p256dh, registration.auth, digest(registration.endpoint), account,
+            "UPDATE web_push_subscriptions SET p256dh = ?, auth_secret = ?, session_id = ? WHERE endpoint_hash = ? AND account_id = ?",
+            registration.p256dh, registration.auth, session, digest(registration.endpoint), account,
         )
     }
 
