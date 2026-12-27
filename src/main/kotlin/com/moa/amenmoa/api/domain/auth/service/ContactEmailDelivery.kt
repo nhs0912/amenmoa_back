@@ -58,7 +58,7 @@ internal class ContactEmailDelivery(
                             <p style="font-weight:bold;color:#174c3b">아멘모아 AmenMoa</p>
                             <h2>새 연락처 이메일을 인증해 주세요</h2>
                             <p>Confirm your new contact email address</p>
-                            <p><a href="https://www.amenmoa.com/#contact_email_token=$linkToken"
+                            <p><a href="https://app.amenmoa.com/#contact_email_token=$linkToken"
                               style="display:inline-block;padding:14px 24px;background:#174c3b;border-radius:10px;color:#fff;text-decoration:none;font-weight:bold">
                               이메일 인증하기 · Confirm email</a></p>
                             <p>아멘모아에 로그인한 브라우저에서 이 버튼을 눌러 주세요. 인증번호로도 완료할 수 있습니다.</p>
