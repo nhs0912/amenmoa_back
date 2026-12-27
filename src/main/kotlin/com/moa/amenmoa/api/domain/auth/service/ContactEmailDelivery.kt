@@ -25,6 +25,23 @@ internal class ContactEmailDelivery(
                 .apply { setReadTimeout(Duration.ofSeconds(4)) },
         ).build()
 
+    fun loginAlert(email: String, id: Long, device: String, registered: Long, language: String?) {
+        if (key.isBlank()) unavailable()
+        val (title, action) = when (language?.take(2)) {
+            "ko" -> "새 기기에서 로그인했어요" to "본인이 아닌가요? 기기 확인 후 로그아웃"
+            "ja" -> "新しい端末からログインがありました" to "心当たりがない場合は端末を確認してログアウト"
+            else -> "New device sign-in" to "Not you? Review and sign out this device"
+        }
+        val time = java.time.Instant.ofEpochMilli(registered)
+        val link = "https://app.amenmoa.com/?loginDevice=$id"
+        http.post().uri("/emails")
+            .headers { it.setBearerAuth(key); it.set("Idempotency-Key", "login-$id-$registered") }
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(mapOf("from" to from, "to" to listOf(email), "subject" to "AmenMoa · $title",
+                "html" to """<h2>$title</h2><p>$device · $time</p><a href="$link">$action</a>"""))
+            .retrieve().toBodilessEntity()
+    }
+
     fun send(email: String, code: String, linkToken: String) {
         if (key.isBlank()) unavailable()
         try {

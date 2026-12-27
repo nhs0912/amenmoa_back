@@ -69,7 +69,13 @@ internal class DeviceSessions(private val db: JdbcTemplate) : WebMvcConfigurer, 
         Long::class.java, sub, sid,
     ) == 1L
 
-    fun watch(jwt: Jwt): DeferredResult<Boolean> {
+    fun watch(jwt: Jwt, installation: String? = null): DeferredResult<Boolean> {
+        val uuid = installation?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+        if (uuid != null && uuid.version() == 4) {
+            db.update("""UPDATE device_sessions SET installation=?
+                WHERE subject_id=? AND session_id=? AND revoked IS NULL AND installation IS NULL""",
+                uuid.toString(), jwt.subject, jwt.sessionKey())
+        }
         val key = jwt.subject!! to jwt.sessionKey()!!
         val result = DeferredResult<Boolean>(15000L, true)
         watches[result] = key
@@ -79,11 +85,11 @@ internal class DeviceSessions(private val db: JdbcTemplate) : WebMvcConfigurer, 
     }
 
     fun list(jwt: Jwt): List<Map<String, Any?>> = db.query(
-        """SELECT id, device, registered, last_seen, revoked, session_id=? AS mine FROM device_sessions
+        """SELECT id, device, registered, last_seen, revoked, session_id=? AS mine, new_login FROM device_sessions
            WHERE subject_id=? ORDER BY mine DESC, registered DESC LIMIT 100""",
         { r, _ -> mapOf("id" to r.getString(1), "device" to r.getString(2),
             "registered" to r.getLong(3), "lastSeen" to r.getLong(4),
-            "revoked" to r.getObject(5), "current" to r.getBoolean(6)) },
+            "revoked" to r.getObject(5), "current" to r.getBoolean(6), "newLogin" to r.getBoolean(7)) },
         jwt.sessionKey(), jwt.subject,
     )
 
@@ -114,7 +120,9 @@ internal class DeviceController(private val sessions: DeviceSessions) {
     fun devices(@AuthenticationPrincipal jwt: Jwt) = sessions.list(jwt)
 
     @GetMapping("/watch")
-    fun watch(@AuthenticationPrincipal jwt: Jwt) = sessions.watch(jwt)
+    fun watch(@AuthenticationPrincipal jwt: Jwt,
+        @RequestHeader("X-Installation", required = false) installation: String? = null,
+    ) = sessions.watch(jwt, installation)
 
     @DeleteMapping("/current")
     fun current(@AuthenticationPrincipal jwt: Jwt) {

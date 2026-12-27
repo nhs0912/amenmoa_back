@@ -185,6 +185,13 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         }, pending.hash, pending.notification, pending.account,
     ).firstOrNull()
 
+    fun loginAlert(endpoint: String, key: String, secret: String, id: Long, mode: String, label: String) {
+        val payload = mutableMapOf("kind" to "NEW_LOGIN", "deviceId" to id.toString(), "mode" to mode)
+        if (mode == "FULL") payload["subject"] = label
+        val status = deliver(requireEndpoint(endpoint), WebPushEncryption.encrypt(json.writeValueAsBytes(payload), key, secret))
+        check(status in 200..299 || status == 404 || status == 410)
+    }
+
     private fun deliver(url: URI, encrypted: ByteArray?): Int {
         val audience = "https://${url.host}"
         val (public, secret) = keys
