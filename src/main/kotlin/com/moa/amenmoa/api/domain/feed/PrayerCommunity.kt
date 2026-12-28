@@ -196,11 +196,10 @@ internal class PrayerCommunity(
 
     @Transactional
     fun editRoom(viewer: Long, room: Long, request: NewPrayerRoom): PrayerRoom {
-        val owned = jdbc.query(
-            "SELECT id FROM prayer_rooms WHERE id = ? AND owner_id = ? FOR UPDATE",
-            { row, _ -> row.getLong(1) }, room, viewer,
-        ).isNotEmpty()
-        if (!owned) unavailableRoom()
+        val previousTitle = jdbc.query(
+            "SELECT title FROM prayer_rooms WHERE id = ? AND owner_id = ? FOR UPDATE",
+            { row, _ -> row.getString(1) }, room, viewer,
+        ).singleOrNull() ?: unavailableRoom()
         val (title, groups, guests) = validateRoom(viewer, request, editing = true)
         val restricted = guests.isNotEmpty() || groups.isNotEmpty()
         val start = request.startsAt?.let { LocalDateTime.ofInstant(it, ZoneOffset.UTC) }
@@ -212,6 +211,9 @@ internal class PrayerCommunity(
             """.trimIndent(), title, request.goalMinutes, restricted, start,
             request.endsAt?.let { LocalDateTime.ofInstant(it, ZoneOffset.UTC) }, restricted, start, room,
         )
+        if (restricted || previousTitle != title) {
+            jdbc.update("DELETE FROM prayer_room_links WHERE room_id = ?", room)
+        }
         jdbc.update("DELETE FROM prayer_room_groups WHERE room_id = ?", room)
         jdbc.update("DELETE FROM prayer_room_guests WHERE room_id = ?", room)
         writeAudience(room, groups, guests)

@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException
 internal class AdminService(
     private val repository: AdminRepository,
     private val statistics: AccountStatisticsRepository,
+    private val growth: com.moa.amenmoa.api.domain.growth.GrowthRepository,
     private val accounts: PrayerFeedAccountResolver,
     private val feed: PrayerFeed,
     private val sessions: DeviceSessions,
@@ -83,6 +84,7 @@ internal class AdminService(
         val start = today.minusDays(days - 1L)
         val totals = repository.dailyTotals(start, today)
         return mapOf(
+            "growth" to growth.summary(start),
             "users" to statistics.activeCount(),
             "joined" to statistics.activeCount(today.atStartOfDay().toInstant(ZoneOffset.ofHours(9))),
             "rooms" to repository.rooms(),

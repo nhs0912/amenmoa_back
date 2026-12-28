@@ -93,9 +93,9 @@ internal class PrayerFeed(
             jdbc.update(
                 """
                 UPDATE prayer_feed_topics
-                SET share_token = IF(shared_until > UTC_TIMESTAMP(6), share_token, HEX(RANDOM_BYTES(16))),
-                    shared_until = UTC_TIMESTAMP(6) + INTERVAL 7 DAY
-                WHERE id = ? AND visibility <> 'PUBLIC'
+                SET share_token = HEX(RANDOM_BYTES(16)),
+                    shared_until = UTC_TIMESTAMP(6) + INTERVAL 24 HOUR
+                WHERE id = ? AND visibility <> 'GROUP'
                 """.trimIndent(), id,
             )
             return mapOf("token" to checkNotNull(jdbc.queryForObject(
@@ -103,7 +103,7 @@ internal class PrayerFeed(
             )))
         }
         jdbc.update(
-            "UPDATE prayer_feed_topics SET shared_until = NULL, share_token = HEX(RANDOM_BYTES(16)) WHERE id = ?",
+            "UPDATE prayer_feed_topics SET shared_until = NULL, share_token = NULL WHERE id = ?",
             id,
         )
         return emptyMap()
@@ -119,13 +119,13 @@ internal class PrayerFeed(
         jdbc.update(
             """
             UPDATE prayer_feed_topics
-            SET share_token = IF(visibility <> 'PUBLIC' OR COALESCE(?, visibility) <> 'PUBLIC', HEX(RANDOM_BYTES(16)), share_token),
+            SET share_token = NULL,
                 shared_until = NULL,
                 title = ?, body = ?, visibility = COALESCE(?, visibility),
                 group_id = CASE WHEN ? IS NULL THEN group_id ELSE ? END
             WHERE id = ?
             """.trimIndent(),
-            post.visibility?.name, title, body, post.visibility?.name, post.visibility?.name, post.groupId, id,
+            title, body, post.visibility?.name, post.visibility?.name, post.groupId, id,
         )
         if (post.visibility != null) syncRecipients(id, post.visibility, recipients)
         jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
@@ -142,7 +142,7 @@ internal class PrayerFeed(
             """
             UPDATE prayer_feed_topics
             SET shared_until = IF(? IS NULL, shared_until, NULL),
-                share_token = IF(? IS NULL, share_token, HEX(RANDOM_BYTES(16))),
+                share_token = IF(? IS NULL, share_token, NULL),
                 visibility = COALESCE(?, visibility),
                 group_id = CASE WHEN ? IS NULL THEN group_id ELSE ? END,
                 hide_like_count = COALESCE(?, hide_like_count),
@@ -185,8 +185,8 @@ internal class PrayerFeed(
         try {
             jdbc.update(
                 """
-                INSERT INTO prayer_feed_topics (author_id, request_id, title, body, visibility, group_id, created_at, share_token)
-                VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), HEX(RANDOM_BYTES(16)))
+                INSERT INTO prayer_feed_topics (author_id, request_id, title, body, visibility, group_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6))
                 """.trimIndent(),
                 account, key, title, body, post.visibility.name, post.groupId,
             )

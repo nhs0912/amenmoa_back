@@ -419,6 +419,47 @@ class AuthIntegrationTests {
 	}
 
 	@Test
+	fun roomLinksAreRevocableAndPrivateRoomsStayPrivate() {
+		fun member(name: String): Pair<String, String> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "live-prayer-password")
+			request("POST", "/auth/signup", 201, credentials + ("nickname" to name))
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			return token to request("GET", "/prayer-feed/members/me", 200, token = token).json().path("id").stringValue()
+		}
+		val owner = member("linkowner").first
+		val (friend, friendId) = member("linkvisitor")
+		val base = "/prayer-feed"
+		val id = request("POST", "$base/rooms", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "Together",
+		), owner).json().path("id").stringValue()
+		val room = "$base/rooms/$id"
+		fun issue() = request("POST", "$room/link", 200, token = owner).json()
+			.path("url").stringValue().substringAfterLast("/")
+		request("POST", "$room/link", 404, token = friend)
+		val first = issue()
+		val preview = request("GET", "/invite/$first", 200).body()
+		assertTrue(preview.contains("Together"))
+		assertFalse(preview.contains("linkowner") || preview.contains("@example.com"))
+		val second = issue()
+		request("GET", "/invite/$first", 404)
+		repeat(2) {
+			assertEquals(id, request("POST", "$base/accept-link", 200, mapOf("token" to second), friend)
+				.json().path("roomId").stringValue())
+		}
+		assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM prayer_room_link_visitors WHERE room_id=?", Int::class.java, id))
+		request("DELETE", "$room/link", 204, token = owner)
+		request("POST", "$base/accept-link", 404, mapOf("token" to second), friend)
+		val expired = issue()
+		jdbc.update("UPDATE prayer_room_links SET expires_at=UTC_TIMESTAMP(6) WHERE room_id=?", id)
+		request("GET", "/invite/$expired", 404)
+		request("POST", "$base/accept-link", 404, mapOf("token" to expired), friend)
+		val third = issue()
+		request("PUT", room, 200, mapOf("requestId" to UUID.randomUUID().toString(), "title" to "Private", "guestIds" to listOf(friendId)), owner)
+		request("GET", "/invite/$third", 404)
+		request("POST", "$room/link", 404, token = owner)
+	}
+
+	@Test
 	fun liveRoomRosterAndInvitesRespectCurrentMembershipAndRoomPrivacy() {
 		fun member(name: String): Pair<String, String> {
 			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "live-prayer-password")

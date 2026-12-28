@@ -133,8 +133,9 @@ internal class AuthSecurityConfiguration {
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests { requests ->
                 requests.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                requests.requestMatchers(HttpMethod.GET, "/api/v1/pray/*", "/api/v1/world-prayers").permitAll()
-                requests.requestMatchers(HttpMethod.POST, "/api/v1/pray/*/start", "/api/v1/pray/*/finish").permitAll()
+                requests.requestMatchers(HttpMethod.GET, "/api/v1/pray/*", "/api/v1/world-prayers", "/api/v1/invite/*").permitAll()
+                requests.requestMatchers(HttpMethod.POST, "/api/v1/pray/*/content", "/api/v1/pray/*/start", "/api/v1/pray/*/finish").permitAll()
+                requests.requestMatchers(HttpMethod.POST, "/api/v1/discovery/event").permitAll()
                 requests.requestMatchers(HttpMethod.POST, EMAIL_AVAILABILITY_PATH).permitAll()
                 if (auth.mode == AuthMode.SPRING) {
                     requests.requestMatchers(

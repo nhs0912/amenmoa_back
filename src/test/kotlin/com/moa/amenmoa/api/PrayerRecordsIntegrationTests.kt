@@ -13,6 +13,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -210,7 +211,11 @@ class PrayerRecordsIntegrationTests {
         request("PUT", 404, accountToken(), path = share)
         val token = json.readTree(request("PUT", 200, owner, path = share).body()).path("token").stringValue()
         val page = "/api/v1/pray/$token"
-        assertTrue(request("GET", 200, path = page).body().contains("&lt;script&gt;"))
+        val preview = request("GET", 200, path = page)
+        assertFalse(preview.body().contains("alert(1)"))
+        assertTrue(preview.headers().firstValue("X-Robots-Tag").orElse("").contains("noindex"))
+        val content = json.readTree(request("POST", 200, path = "$page/content").body())
+        assertEquals("<script>alert(1)</script>", content.path("body").stringValue())
         val guest = UUID.randomUUID().toString()
         repeat(2) {
             val start = request("POST", 200, body = mapOf("guest" to guest), path = "$page/start")
@@ -226,6 +231,57 @@ class PrayerRecordsIntegrationTests {
         request("DELETE", 200, owner, path = share)
         request("GET", 404, path = page)
         request("POST", 404, body = mapOf("guest" to guest), path = "$page/start")
+    }
+
+    @Test
+    fun publicTopicRequiresExplicitShareAndRotationInvalidatesOldLinks() {
+        val owner = accountToken()
+        val topic = json.readTree(request("POST", 201, owner, body = mapOf(
+            "requestId" to UUID.randomUUID().toString(), "title" to "TestPrivateTitle",
+            "body" to "TestPrivateBody", "visibility" to "PUBLIC",
+        ), path = PRAYER_FEED_PATH).body())
+        val id = topic.path("id").stringValue()
+        assertTrue(topic.path("shareToken").isNull || topic.path("shareToken").isMissingNode)
+        val share = "$PRAYER_FEED_PATH/$id/external-share"
+        val legacy = "F".repeat(32)
+        jdbc.update("UPDATE prayer_feed_topics SET share_token=? WHERE id=?", legacy, id)
+        request("GET", 404, path = "/api/v1/pray/$legacy")
+        fun issue() = json.readTree(request("PUT", 200, owner, path = share).body()).path("token").stringValue()
+        val first = issue()
+        val html = request("GET", 200, path = "/api/v1/pray/$first").body()
+        assertFalse(html.contains("TestPrivateTitle") || html.contains("TestPrivateBody"))
+        val second = issue()
+        request("POST", 404, path = "/api/v1/pray/$first/content")
+        jdbc.update("UPDATE prayer_feed_topics SET shared_until=UTC_TIMESTAMP(6) WHERE id=?", id)
+        request("POST", 404, path = "/api/v1/pray/$second/content")
+        val third = issue()
+        request("DELETE", 200, owner, path = share)
+        request("POST", 404, path = "/api/v1/pray/$third/content")
+    }
+
+    @Test
+    fun growthRequiresANewAccountAndDeduplicatesVisits() {
+        val old = testAccount()
+        val visitor = UUID.randomUUID().toString()
+        val url = URI.create("http://127.0.0.1:$port/api/v1/discovery/event")
+        fun event(value: String) = client.send(HttpRequest.newBuilder(url)
+            .header("Content-Type", "text/plain").POST(HttpRequest.BodyPublishers.ofString(value)).build(),
+            HttpResponse.BodyHandlers.discarding()).statusCode()
+        assertEquals(400, event("visit:invalid"))
+        repeat(2) { assertEquals(204, event("visit:$visitor")) }
+        fun conversions() = jdbc.queryForObject(
+            "SELECT COUNT(converted) FROM growth_visits WHERE visitor=UNHEX(SHA2(?,256))", Int::class.java, visitor,
+        )
+        fun login(token: String) = request("POST", 204, token, body = mapOf("visitor" to visitor),
+            path = "/api/v1/discovery/conversion")
+        login(old.second)
+        assertEquals(0, conversions())
+        val fresh = accountToken()
+        repeat(2) { login(fresh) }
+        assertEquals(1, conversions())
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(*) FROM growth_visits WHERE visitor=UNHEX(SHA2(?,256))", Int::class.java, visitor,
+        ))
     }
 
     private fun accountToken(): String = testAccount().second

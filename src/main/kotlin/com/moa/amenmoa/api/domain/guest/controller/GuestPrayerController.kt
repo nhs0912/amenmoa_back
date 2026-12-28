@@ -5,7 +5,7 @@ import com.moa.amenmoa.api.domain.guest.dto.GuestStart
 import com.moa.amenmoa.api.domain.guest.service.GuestPrayerService
 import org.springframework.core.io.ClassPathResource
 import org.springframework.web.bind.annotation.*
-import org.springframework.web.util.HtmlUtils
+import org.springframework.http.ResponseEntity
 
 @RestController
 @RequestMapping("/api/v1/pray/{token}")
@@ -13,13 +13,17 @@ internal class GuestPrayerController(private val service: GuestPrayerService) {
     private val template = ClassPathResource("guest-prayer.html").inputStream.bufferedReader().use { it.readText() }
 
     @GetMapping(produces = ["text/html;charset=UTF-8"])
-    fun page(@PathVariable token: String): String {
-        val data = service.topic(token)
-        val description = data.body.replace(Regex("\\s+"), " ").take(150)
-        val values = mapOf("title" to data.title, "body" to data.body, "description" to description, "token" to token)
-        return Regex("@(title|body|description|token)@").replace(template) {
-            HtmlUtils.htmlEscape(values.getValue(it.groupValues[1])).replace("\"", "&quot;").replace("'", "&#39;")
-        }
+    fun page(@PathVariable token: String): ResponseEntity<String> {
+        service.topic(token)
+        return ResponseEntity.ok()
+            .header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+            .body(template)
+    }
+
+    @PostMapping("/content")
+    fun content(@PathVariable token: String): Map<String, String> {
+        val topic = service.topic(token)
+        return mapOf("title" to topic.title, "body" to topic.body)
     }
 
     @PostMapping("/start")
