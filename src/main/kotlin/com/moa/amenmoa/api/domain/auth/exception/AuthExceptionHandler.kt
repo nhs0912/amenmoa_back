@@ -1,6 +1,6 @@
 package com.moa.amenmoa.api.domain.auth.exception
 
-import com.moa.amenmoa.api.domain.auth.controller.AccountProfileController
+import com.moa.amenmoa.api.domain.profile.controller.AccountProfileController
 import com.moa.amenmoa.api.domain.auth.controller.AuthController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
 import com.moa.amenmoa.api.domain.auth.controller.SupabasePasswordLoginController

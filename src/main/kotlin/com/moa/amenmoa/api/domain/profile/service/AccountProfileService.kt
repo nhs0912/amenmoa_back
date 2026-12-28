@@ -1,74 +1,60 @@
-package com.moa.amenmoa.api.domain.auth.controller
+package com.moa.amenmoa.api.domain.profile.service
 
 import com.moa.amenmoa.api.domain.auth.exception.AccountException
 import com.moa.amenmoa.api.domain.auth.exception.AccountFailure
 import com.moa.amenmoa.api.domain.auth.service.SupabaseAccountService
 import com.moa.amenmoa.api.domain.auth.service.normalizeNickname
 import com.moa.amenmoa.api.domain.auth.service.normalizeProfileName
+import com.moa.amenmoa.api.domain.profile.dto.LanguageRequest
+import com.moa.amenmoa.api.domain.profile.dto.ProfileRequest
+import com.moa.amenmoa.api.domain.profile.dto.ThemeRequest
+import com.moa.amenmoa.api.domain.profile.repository.AccountProfileRepository
 import com.moa.amenmoa.api.global.security.AuthMode
 import com.moa.amenmoa.api.global.security.AuthModeProperties
-import com.moa.amenmoa.api.global.security.CURRENT_ACCOUNT_PATH
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.http.HttpStatus
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
-import org.springframework.web.bind.annotation.PutMapping
-import org.springframework.web.bind.annotation.RequestBody
-import org.springframework.web.bind.annotation.RestController
+import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 
-internal data class ProfileRequest(val userName: String, val name: String)
-internal data class ThemeRequest(val theme: String)
-internal data class LanguageRequest(val language: String)
-
-@RestController
-internal class AccountProfileController(
-    private val jdbc: JdbcTemplate,
+@Service
+internal class AccountProfileService(
+    private val repository: AccountProfileRepository,
     private val auth: AuthModeProperties,
     private val supabaseAccounts: ObjectProvider<SupabaseAccountService>,
 ) {
-    @PutMapping("$CURRENT_ACCOUNT_PATH/profile")
-    fun update(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ProfileRequest): ProfileRequest {
+    fun update(jwt: Jwt, request: ProfileRequest): ProfileRequest {
         val userName = normalizeNickname(request.userName)
         val name = normalizeProfileName(request.name)
         val id = resolveAccountId(jwt)
         val changed = try {
-            jdbc.update(
-                "UPDATE accounts SET nickname = ?, nickname_key = ?, name = ? WHERE id = ?",
-                userName.display, userName.key, name, id,
-            )
+            repository.update(id, userName.display, userName.key, name)
         } catch (_: DuplicateKeyException) {
             throw AccountException(AccountFailure.NICKNAME_TAKEN)
         }
-        if (changed == 0 && jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE id = ?", Int::class.java, id) == 0) {
+        if (changed == 0 && !repository.exists(id)) {
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
         }
         return ProfileRequest(userName.display, name)
     }
 
-    @PutMapping("$CURRENT_ACCOUNT_PATH/theme")
-    fun updateTheme(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: ThemeRequest): ThemeRequest {
+    fun updateTheme(jwt: Jwt, request: ThemeRequest): ThemeRequest {
         if (request.theme !in setOf("system", "dark", "light")) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported theme")
         }
-        jdbc.update("UPDATE accounts SET preferred_theme = ? WHERE id = ?", request.theme, resolveAccountId(jwt))
+        repository.updateTheme(resolveAccountId(jwt), request.theme)
         return request
     }
 
-    @PutMapping("$CURRENT_ACCOUNT_PATH/language")
-    fun updateLanguage(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: LanguageRequest): LanguageRequest {
+    fun updateLanguage(jwt: Jwt, request: LanguageRequest): LanguageRequest {
         val normalized = request.language.trim().lowercase()
         if (normalized !in SUPPORTED_LANGUAGES) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported language")
         }
         val id = resolveAccountId(jwt)
-        val changed = jdbc.update(
-            "UPDATE accounts SET preferred_language = ? WHERE id = ?",
-            normalized, id,
-        )
-        if (changed == 0 && jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE id = ?", Int::class.java, id) == 0) {
+        val changed = repository.updateLanguage(id, normalized)
+        if (changed == 0 && !repository.exists(id)) {
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
         }
         return LanguageRequest(normalized)

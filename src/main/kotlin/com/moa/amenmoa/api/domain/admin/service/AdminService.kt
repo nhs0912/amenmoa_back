@@ -1,0 +1,116 @@
+package com.moa.amenmoa.api.domain.admin.service
+
+import com.moa.amenmoa.api.domain.admin.repository.AdminRepository
+import com.moa.amenmoa.api.domain.feed.ApiDiagnostics
+import com.moa.amenmoa.api.domain.feed.ApiIncident
+import com.moa.amenmoa.api.domain.feed.DeleteGroup
+import com.moa.amenmoa.api.domain.feed.DeviceSessions
+import com.moa.amenmoa.api.domain.feed.PrayerFeed
+import com.moa.amenmoa.api.domain.feed.PrayerFeedAccountResolver
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.springframework.http.HttpStatus
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.server.ResponseStatusException
+
+@Service
+internal class AdminService(
+    private val repository: AdminRepository,
+    private val accounts: PrayerFeedAccountResolver,
+    private val feed: PrayerFeed,
+    private val sessions: DeviceSessions,
+    private val diagnostics: ApiDiagnostics,
+) {
+    private fun admin(jwt: Jwt): Long {
+        val id = accounts.resolve(jwt)
+        if (repository.adminCount(id) != 1L)
+            throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        return id
+    }
+
+    fun security(jwt: Jwt): Map<String, Any> {
+        admin(jwt)
+        val activity = diagnostics.summary()
+        return mapOf(
+            "since" to diagnostics.since,
+            "success" to activity.sumOf { it.successes },
+            "failed" to activity.sumOf { it.attempts - it.successes },
+            "active" to repository.active(),
+            "devices" to repository.devices(),
+        )
+    }
+
+    fun revoke(jwt: Jwt, id: Long) {
+        val actor = admin(jwt)
+        val sub = repository.subject(id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+        if (sub == jwt.subject) throw ResponseStatusException(HttpStatus.FORBIDDEN)
+        repository.audit(actor, "session", id)
+        sessions.revoke(sub, id)
+    }
+
+    fun activity(jwt: Jwt): Map<String, Any> {
+        admin(jwt)
+        return mapOf("since" to diagnostics.since, "enabled" to diagnostics.trustCountry, "rows" to diagnostics.summary())
+    }
+
+    fun errors(jwt: Jwt, category: Int): List<ApiIncident> {
+        admin(jwt)
+        if (category !in 4..5) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val events = diagnostics.recent(category)
+        val subjects = events.mapNotNull { it.second }.distinct()
+        if (subjects.isEmpty()) return events.map { it.first }
+        val members = repository.identities(subjects)
+        return events.map { (event, subject) -> event.copy(member = subject?.let { members[it] }) }
+    }
+
+    fun rankings(jwt: Jwt, metric: String,
+                 days: Int): List<Map<String, Any?>> {
+        admin(jwt)
+        if (metric !in setOf("posts", "time") || days !in listOf(1, 7, 30, 0)) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val today = LocalDate.now(ZoneOffset.ofHours(9))
+        val start = if (days == 0) LocalDate.of(1970, 1, 1) else today.minusDays(days - 1L)
+        return repository.rankings(metric, start, today)
+    }
+
+    fun dashboard(jwt: Jwt, days: Int): Map<String, Any> {
+        admin(jwt)
+        if (days !in listOf(7, 30)) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val today = LocalDate.now(ZoneOffset.ofHours(9))
+        val start = today.minusDays(days - 1L)
+        val totals = repository.dailyTotals(start, today)
+        return mapOf(
+            "users" to repository.users(),
+            "joined" to repository.joined(today),
+            "rooms" to repository.rooms(),
+            "topics" to repository.topics(),
+            "daily" to List(days) { i ->
+                val date = start.plusDays(i.toLong()).toString()
+                mapOf("date" to date, "seconds" to (totals[date] ?: 0L))
+            },
+        )
+    }
+
+    fun list(jwt: Jwt, section: String,
+             identities: Boolean,
+             page: Int, q: String): List<Map<String, Any?>> {
+        admin(jwt)
+        if (page !in 0..1000000 || q.length > 120) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        return repository.list(section, identities, page, q)
+    }
+
+    @Transactional
+    fun remove(jwt: Jwt, section: String,
+               id: Long, request: DeleteGroup) {
+        val actor = admin(jwt)
+        if (section == "groups") {
+            feed.deleteGroup(actor, id, request.confirmation)
+        } else {
+            val title = repository.lockPublicTitle(id)
+            if (title != request.confirmation) throw ResponseStatusException(HttpStatus.CONFLICT)
+            feed.delete(actor, id)
+        }
+        repository.audit(actor, section, id)
+    }
+}
