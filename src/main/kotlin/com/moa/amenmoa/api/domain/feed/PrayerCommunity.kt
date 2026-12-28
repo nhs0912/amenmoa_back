@@ -60,7 +60,7 @@ internal class PrayerCommunity(
 ) {
     fun publicGroups(viewer: Long): List<FeedGroup> = jdbc.query(
         """
-        SELECT g.id, g.name, EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN') AS can_delete,
+        SELECT g.id, g.name, EXISTS (SELECT 1 FROM visible_accounts WHERE id = ? AND role = 'ADMIN') AS can_delete,
             EXISTS (SELECT 1 FROM prayer_group_requests r WHERE r.group_id = g.id AND r.account_id = ? AND r.pending = 1) AS pending
         FROM prayer_groups g
         WHERE g.is_public AND NOT EXISTS (
@@ -94,7 +94,7 @@ internal class PrayerCommunity(
         SELECT g.id, g.name, a.nickname
         FROM prayer_group_invitations i
         JOIN prayer_groups g ON g.id = i.group_id
-        JOIN accounts a ON a.id = g.owner_id
+        JOIN visible_accounts a ON a.id = g.owner_id
         WHERE i.account_id = ? AND i.decision IS NULL AND (? IS NULL OR i.group_id = ?)
           AND NOT EXISTS (SELECT 1 FROM prayer_group_members m WHERE m.group_id = g.id AND m.account_id = i.account_id)
         ORDER BY i.created_at DESC, g.id DESC LIMIT 50
@@ -184,7 +184,7 @@ internal class PrayerCommunity(
         ) == 1
         if (!owned) unavailableRoom()
         val guests = jdbc.query(
-            "SELECT a.id, a.nickname FROM prayer_room_guests p JOIN accounts a ON a.id = p.account_id WHERE p.room_id = ?",
+            "SELECT a.id, a.nickname FROM prayer_room_guests p JOIN visible_accounts a ON a.id = p.account_id WHERE p.room_id = ?",
             { row, _ -> row.getString("id") to row.getString("nickname") }, room,
         ).toMap()
         val groups = jdbc.query(
@@ -265,7 +265,7 @@ internal class PrayerCommunity(
             room, group,
         )
         for (guest in guests) jdbc.update(
-            "INSERT INTO prayer_room_guests (room_id, account_id) SELECT ?, id FROM accounts WHERE id = ?",
+            "INSERT INTO prayer_room_guests (room_id, account_id) SELECT ?, id FROM visible_accounts WHERE id = ?",
             room, guest,
         )
     }
@@ -297,7 +297,7 @@ internal class PrayerCommunity(
         val people = jdbc.query(
             """
             SELECT DISTINCT a.id, a.nickname, a.name
-            FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+            FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
             JOIN prayer_rooms r ON r.id = p.room_id
             WHERE r.id = ? AND $activePresence ORDER BY a.nickname, a.id LIMIT 100
             """.trimIndent(), { row, _ ->
@@ -318,7 +318,7 @@ internal class PrayerCommunity(
             """
             SELECT r.restricted FROM prayer_rooms r
             WHERE r.id = ? AND $roomOpen AND (NOT r.restricted OR r.owner_id = ?)
-              AND EXISTS (SELECT 1 FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+              AND EXISTS (SELECT 1 FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
                   WHERE p.room_id = r.id AND p.account_id = ? AND $activePresence)
             FOR UPDATE
             """.trimIndent(), { row, _ -> row.getBoolean(1) }, room, viewer, viewer,
@@ -326,7 +326,7 @@ internal class PrayerCommunity(
         val invited = recipients.count { recipient ->
             val available = jdbc.query(
                 """
-                SELECT a.id FROM prayer_follows f JOIN accounts a ON a.id = f.followed_id
+                SELECT a.id FROM prayer_follows f JOIN visible_accounts a ON a.id = f.followed_id
                 WHERE f.follower_id = ? AND a.id = ? AND a.withdrawal_requested_at IS NULL
                   AND NOT EXISTS (SELECT 1 FROM prayer_room_presence p
                       WHERE p.room_id = ? AND p.account_id = a.id AND p.expires_at > UTC_TIMESTAMP(6))
@@ -363,7 +363,8 @@ internal class PrayerCommunity(
         private val roomAccess = roomAccessFor("?")
 
         fun roomAccessFor(account: String) = """
-            (NOT r.restricted OR r.owner_id = $account
+            EXISTS (SELECT 1 FROM visible_accounts owner_account WHERE owner_account.id=r.owner_id)
+            AND (NOT r.restricted OR r.owner_id = $account
                 OR EXISTS (SELECT 1 FROM prayer_room_guests p WHERE p.room_id = r.id AND p.account_id = $account)
                 OR EXISTS (SELECT 1 FROM prayer_room_groups g JOIN prayer_group_members m ON m.group_id = g.group_id
                            WHERE g.room_id = r.id AND m.account_id = $account))
@@ -380,11 +381,11 @@ internal class PrayerCommunity(
             IF(r.goal_minutes IS NULL AND $roomOpen,
                 COALESCE(
                     (SELECT MIN(p.started_at)
-                     FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                     FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
                      WHERE p.room_id = r.id AND p.account_id = r.owner_id AND $activePresence),
                     IF(r.starts_at IS NOT NULL AND r.starts_at <= UTC_TIMESTAMP(6), r.starts_at, NULL),
                     (SELECT MIN(p.started_at)
-                     FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                     FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
                      WHERE p.room_id = r.id AND $activePresence)
                 ),
                 NULL)
@@ -393,7 +394,7 @@ internal class PrayerCommunity(
             SELECT r.id, r.title, r.goal_minutes, r.starts_at, r.ends_at, r.restricted,
                 $roomOpen AS room_open, r.owner_id = ? AS mine,
                 IF($roomOpen, (SELECT COUNT(DISTINCT p.account_id)
-                 FROM prayer_room_presence p JOIN accounts a ON a.id = p.account_id
+                 FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
                  WHERE p.room_id = r.id AND $activePresence), 0) AS active_count,
                 $liveStartedAtSelect AS live_started_at
             FROM prayer_rooms r

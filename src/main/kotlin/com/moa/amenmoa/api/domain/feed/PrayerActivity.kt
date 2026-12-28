@@ -162,7 +162,7 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
         val (minutes, currentGoal) = jdbc.query(
             """
             SELECT COALESCE(s.utc_offset_minutes, 540), COALESCE(s.goal_minutes, 0)
-            FROM accounts a
+            FROM visible_accounts a
             LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
             JOIN prayer_follows outgoing ON outgoing.followed_id = a.id AND outgoing.follower_id = ?
             JOIN prayer_follows incoming ON incoming.follower_id = a.id AND incoming.followed_id = outgoing.follower_id

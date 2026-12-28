@@ -45,7 +45,7 @@ internal class CommentService(
         val rows = jdbc.query(
             """
             $commentSelect
-            WHERE c.topic_id = ? AND c.answer_id <=> ? AND c.id < ? ORDER BY c.id DESC LIMIT ?
+            WHERE c.topic_id = ? AND c.answer_id <=> ? AND c.id < ? AND (c.author_id IS NULL OR c.author_id IN (SELECT id FROM visible_accounts)) ORDER BY c.id DESC LIMIT ?
             """.trimIndent(),
             commentMapper(account), account, id, answerId, before ?: Long.MAX_VALUE, pageSize + 1,
         )
@@ -72,7 +72,7 @@ internal class CommentService(
         }
         request.parentId?.let { parent ->
             val valid = jdbc.query(
-                "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND answer_id <=> ? AND parent_id IS NULL FOR SHARE",
+                "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND author_id IN (SELECT id FROM visible_accounts) AND answer_id <=> ? AND parent_id IS NULL FOR SHARE",
                 { _, _ -> true }, parent, id, answerId,
             ).isNotEmpty()
             if (!valid) throw FeedFailure(HttpStatus.NOT_FOUND, "답글을 달 댓글을 찾을 수 없어요.")
@@ -107,7 +107,7 @@ internal class CommentService(
     fun reactToComment(account: Long, topic: Long, comment: Long, reaction: AnswerReaction?): FeedComment {
         topics.requireVisible(account, topic)
         val exists = jdbc.query(
-            "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? FOR SHARE",
+            "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND author_id IN (SELECT id FROM visible_accounts) FOR SHARE",
             { _, _ -> true }, comment, topic,
         ).isNotEmpty()
         if (!exists) throw FeedFailure(HttpStatus.NOT_FOUND, "댓글을 찾을 수 없어요.")
@@ -135,9 +135,9 @@ internal class CommentService(
                 c.answer_id, c.parent_id, pa.nickname AS parent_author,
                 ${AnswerReaction.entries.joinToString { "(SELECT COUNT(*) FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.reaction_code = '${it.name}') AS count_${it.name}" }},
                 (SELECT reaction_code FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.account_id = ?) AS my_reaction
-            FROM prayer_topic_comments c LEFT JOIN accounts a ON a.id = c.author_id AND a.withdrawal_requested_at IS NULL
+            FROM prayer_topic_comments c LEFT JOIN visible_accounts a ON a.id = c.author_id AND a.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_comments pc ON pc.id = c.parent_id
-            LEFT JOIN accounts pa ON pa.id = pc.author_id AND pa.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts pa ON pa.id = pc.author_id AND pa.withdrawal_requested_at IS NULL
         """
 
         fun commentMapper(account: Long) = RowMapper { row, _ ->

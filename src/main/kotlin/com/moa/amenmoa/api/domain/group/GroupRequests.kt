@@ -28,7 +28,7 @@ internal class GroupRequests(
             """
             SELECT r.id, r.group_id, g.name, a.nickname, r.status, r.updated_at
             FROM prayer_group_requests r JOIN prayer_groups g ON g.id = r.group_id
-            JOIN accounts a ON a.id = r.account_id AND a.withdrawal_requested_at IS NULL
+            JOIN visible_accounts a ON a.id = r.account_id AND a.withdrawal_requested_at IS NULL
             WHERE $scope
             ORDER BY (r.status = 'PENDING') DESC, r.updated_at DESC, r.id DESC
             """.trimIndent(),
@@ -78,7 +78,7 @@ internal class GroupRequests(
         if (lock(group) != owner) missing()
         val applicant = jdbc.query(
             """
-            SELECT r.account_id FROM prayer_group_requests r JOIN accounts a ON a.id = r.account_id
+            SELECT r.account_id FROM prayer_group_requests r JOIN visible_accounts a ON a.id = r.account_id
             WHERE r.id = ? AND r.group_id = ? AND r.status = 'PENDING' AND a.withdrawal_requested_at IS NULL
             FOR UPDATE
             """.trimIndent(), { row, _ -> row.getLong(1) }, id, group,

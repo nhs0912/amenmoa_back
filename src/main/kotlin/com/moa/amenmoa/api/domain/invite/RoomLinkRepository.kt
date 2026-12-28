@@ -9,7 +9,7 @@ internal data class RoomPreview(val title: String, val active: Int)
 @Repository
 internal class RoomLinkRepository(private val jdbc: JdbcTemplate) {
     fun lockPublicRoom(id: Long): Long? = jdbc.query(
-        """SELECT r.owner_id FROM prayer_rooms r JOIN accounts a ON a.id=r.owner_id
+        """SELECT r.owner_id FROM prayer_rooms r JOIN visible_accounts a ON a.id=r.owner_id
            WHERE r.id=? AND NOT r.restricted AND a.withdrawal_requested_at IS NULL
            AND (r.ends_at IS NULL OR r.ends_at>UTC_TIMESTAMP(6)) FOR UPDATE""",
         { row, _ -> row.getLong(1) }, id,
@@ -30,10 +30,10 @@ internal class RoomLinkRepository(private val jdbc: JdbcTemplate) {
     fun preview(hash: ByteArray) = jdbc.query(
         """SELECT r.title, IF(${PrayerCommunity.roomOpen}, (
                SELECT COUNT(DISTINCT p.account_id) FROM prayer_room_presence p
-               JOIN accounts a ON a.id=p.account_id WHERE p.room_id=r.id
+               JOIN visible_accounts a ON a.id=p.account_id WHERE p.room_id=r.id
                AND p.expires_at>UTC_TIMESTAMP(6) AND a.withdrawal_requested_at IS NULL
            ), 0) FROM prayer_room_links l JOIN prayer_rooms r ON r.id=l.room_id
-           JOIN accounts owner_account ON owner_account.id=r.owner_id
+           JOIN visible_accounts owner_account ON owner_account.id=r.owner_id
            WHERE l.token_hash=? AND l.expires_at>UTC_TIMESTAMP(6) AND NOT r.restricted
            AND owner_account.withdrawal_requested_at IS NULL
            AND (r.ends_at IS NULL OR r.ends_at>UTC_TIMESTAMP(6))

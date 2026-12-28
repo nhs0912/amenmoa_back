@@ -54,11 +54,12 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, xml.etree.ElementTree as ET
-          report, = pathlib.Path("build/test-results/test").glob("TEST-*.SupabaseAuthIntegrationTests.xml")
-          suite = ET.parse(report).getroot()
-          if not suite.findall("testcase") or int(suite.attrib["skipped"]):
-              raise SystemExit("Account integration tests missing or skipped")
-          print(f"MySQL account integration tests passed: {suite.attrib['tests']}")
+          for name in ("SupabaseAuthIntegrationTests", "AuthIntegrationTests"):
+              report, = pathlib.Path("build/test-results/test").glob(f"TEST-*.{name}.xml")
+              suite = ET.parse(report).getroot()
+              if not suite.findall("testcase") or int(suite.attrib["skipped"]):
+                  raise SystemExit(f"{name} missing or skipped")
+              print(f"{name} passed: {suite.attrib['tests']}")
           PY
 
       - name: Stage backend JAR

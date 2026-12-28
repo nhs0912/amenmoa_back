@@ -16,6 +16,9 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
 
+internal enum class MemberStatus { ACTIVE, INACTIVE, LOCKED }
+internal data class StatusChange(val previous: MemberStatus, val status: MemberStatus)
+
 @Service
 internal class AdminService(
     private val repository: AdminRepository,
@@ -31,6 +34,18 @@ internal class AdminService(
         if (repository.adminCount(id) != 1L)
             throw ResponseStatusException(HttpStatus.FORBIDDEN)
         return id
+    }
+
+    @Transactional
+    fun changeStatus(jwt: Jwt, id: Long, change: StatusChange) {
+        val actor = admin(jwt)
+        if (actor == id || change.previous == change.status ||
+            !repository.changeStatus(id, change.previous.name, change.status.name)
+        ) throw ResponseStatusException(HttpStatus.CONFLICT)
+        repository.audit(actor, "user_${change.status.name}", id)
+        if (change.status != MemberStatus.ACTIVE) {
+            setOf(repository.memberSubject(id), id.toString()).forEach { sessions.revoke(it, null) }
+        }
     }
 
     fun security(jwt: Jwt): Map<String, Any> {

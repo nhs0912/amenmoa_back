@@ -12,6 +12,12 @@ import org.springframework.web.bind.annotation.*
 @RequestMapping("/api/v1/admin")
 internal class AdminController(private val service: AdminService) {
 
+    @PostMapping("/users/{id}/status")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun changeStatus(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+                     @RequestBody request: com.moa.amenmoa.api.domain.admin.service.StatusChange) =
+        service.changeStatus(jwt, id, request)
+
     @GetMapping("/security")
     fun security(@AuthenticationPrincipal jwt: Jwt): Map<String, Any> =
         service.security(jwt)

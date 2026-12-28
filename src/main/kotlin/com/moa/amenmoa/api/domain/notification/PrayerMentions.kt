@@ -37,7 +37,7 @@ internal class PrayerMentions(
         }.toSet()
         val recipients = if (keys.isEmpty()) emptySet() else namedJdbc.query(
             """
-            SELECT a.id FROM accounts a JOIN prayer_feed_topics t ON t.id = :topic
+            SELECT a.id FROM visible_accounts a JOIN prayer_feed_topics t ON t.id = :topic
             WHERE a.nickname_key IN (:keys) AND a.id <> :author AND a.withdrawal_requested_at IS NULL
               AND (${PrayerTopics.accessFor("a.id")})
             """.trimIndent(),
@@ -73,7 +73,7 @@ internal class PrayerMentions(
         val recipients = jdbc.query(
             """
             SELECT DISTINCT m.account_id FROM prayer_topic_mentions m
-            JOIN accounts a ON a.id = m.account_id AND a.withdrawal_requested_at IS NULL
+            JOIN visible_accounts a ON a.id = m.account_id AND a.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_mention_digests d ON d.account_id = m.account_id AND d.prayer_day = ?
             WHERE m.mentioned_at >= ? AND m.mentioned_at < ? AND d.id IS NULL
             """.trimIndent(),

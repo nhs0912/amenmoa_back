@@ -16,6 +16,15 @@ internal class AdminRepository(
 
     fun adminCount(id: Long) = count("SELECT COUNT(*) FROM accounts WHERE id=? AND role='ADMIN' AND withdrawal_requested_at IS NULL", id)
 
+    fun changeStatus(id: Long, previous: String, next: String) = jdbc.update(
+        """UPDATE accounts SET member_status=? WHERE id=? AND role='USER'
+           AND withdrawal_requested_at IS NULL AND member_status=?""", next, id, previous,
+    ) == 1
+
+    fun memberSubject(id: Long) = jdbc.queryForObject(
+        "SELECT COALESCE(supabase_user_id, CAST(id AS CHAR)) FROM accounts WHERE id=?", String::class.java, id,
+    )!!
+
     fun active() = count("SELECT COUNT(*) FROM device_sessions WHERE revoked IS NULL AND last_seen>?", System.currentTimeMillis()-900_000)
 
     fun devices() =
@@ -94,7 +103,7 @@ internal class AdminRepository(
 
     private fun members(query: String, page: Int): List<Map<String, Any?>> =
         jdbc.query(
-            """SELECT id, nickname, name, admin_shared_region, role, contact_email, COALESCE(NULLIF(supabase_email, ''), email) AS account_email,
+            """SELECT id, nickname, name, admin_shared_region, role, member_status, contact_email, COALESCE(NULLIF(supabase_email, ''), email) AS account_email,
                       supabase_providers, (email IS NOT NULL AND password_hash IS NOT NULL) AS local_login,
                       DATE_FORMAT(DATE_ADD(created_at, INTERVAL 9 HOUR),'%Y.%m.%d %H:%i') AS joined
                FROM accounts WHERE withdrawal_requested_at IS NULL AND (LOCATE(?, nickname)>0 OR LOCATE(?, name)>0)
@@ -110,7 +119,7 @@ internal class AdminRepository(
                     "detail" to row.getString("role"), "dateText" to row.getString("joined"),
                     "email" to row.getString("account_email"), "contactEmail" to row.getString("contact_email"),
                     "providers" to providers, "name" to row.getString("name"),
-                    "region" to row.getString("admin_shared_region"),
+                    "region" to row.getString("admin_shared_region"), "status" to row.getString("member_status"),
                 )
             }, query, query, page * 20,
         )

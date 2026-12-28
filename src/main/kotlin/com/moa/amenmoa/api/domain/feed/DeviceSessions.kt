@@ -42,7 +42,8 @@ internal class DeviceSessions(private val db: JdbcTemplate) : WebMvcConfigurer, 
         val sid = jwt.sessionKey()
         val sub = jwt.subject
         val now = System.currentTimeMillis()
-        if (sid != null && sub != null) {
+        // Also block freshly issued provider tokens and sessions that predate the status change.
+        if (sid != null && sub != null && !restricted(sub)) {
             val last = db.query(
                 "SELECT IF(revoked IS NULL,last_seen,-1) FROM device_sessions WHERE subject_id=? AND session_id=?",
                 { r, _ -> r.getLong(1) }, sub, sid,
@@ -62,6 +63,13 @@ internal class DeviceSessions(private val db: JdbcTemplate) : WebMvcConfigurer, 
         response.contentType = "application/json"
         response.writer.write("""{"code":"SESSION_REVOKED"}""")
         return false
+    }
+
+    private fun restricted(subject: String): Boolean {
+        val localId = subject.toLongOrNull()
+        val column = if (localId == null) "supabase_user_id" else "id"
+        return db.queryForObject("SELECT EXISTS(SELECT 1 FROM accounts WHERE $column=? AND member_status <> 'ACTIVE')",
+            Boolean::class.java, localId ?: subject) == true
     }
 
     private fun active(sub: String, sid: String) = db.queryForObject(

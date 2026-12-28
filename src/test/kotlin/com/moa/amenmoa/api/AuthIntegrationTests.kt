@@ -155,6 +155,40 @@ class AuthIntegrationTests {
 	}
 
 	@Test
+	fun memberStatusControlsVisibilityAndSessionsWithoutDeletingPosts() {
+		fun user(nickname: String): Pair<String, String> {
+			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "status-test-password")
+			val id = request("POST", "/auth/signup", 201, credentials + ("nickname" to nickname)).json().path("id").longValue()
+			val token = request("POST", "/auth/login", 200, credentials).json().path("accessToken").stringValue()
+			return token to id.toString()
+		}
+		val (admin, adminId) = user("상태관리자")
+		val (author, authorId) = user("상태작성자")
+		val (reader, _) = user("상태독자")
+		jdbc.update("UPDATE accounts SET role='ADMIN' WHERE id=?", adminId.toLong())
+		val feed = "/prayer-feed"
+		val topic = request("POST", feed, 201, mapOf("title" to "상태 테스트", "visibility" to "PUBLIC",
+			"requestId" to UUID.randomUUID().toString()), author).json().path("id").stringValue()
+		fun change(previous: String, status: String, expected: Int, token: String = admin, target: String = authorId) {
+			request("POST", "/admin/users/$target/status", expected, mapOf("previous" to previous, "status" to status), token)
+		}
+		change("ACTIVE", "INACTIVE", 403, reader)
+		change("ACTIVE", "INACTIVE", 409, target = adminId)
+		change("ACTIVE", "INACTIVE", 204)
+		change("ACTIVE", "LOCKED", 409)
+		request("GET", "$feed/members/$authorId", 404, token = reader)
+		request("GET", "$feed/$topic", 404, token = reader)
+		request("PUT", "$feed/$topic/reaction", 404, mapOf("type" to "HEART"), reader)
+		request("GET", feed, 401, token = author)
+		change("INACTIVE", "LOCKED", 204)
+		request("GET", "$feed/$topic", 200, token = reader)
+		request("GET", feed, 401, token = author)
+		change("LOCKED", "ACTIVE", 204)
+		request("GET", "$feed/members/$authorId", 200, token = reader)
+		request("GET", feed, 401, token = author)
+	}
+
+	@Test
 	fun `기도 피드는 팔로우와 모임 가입 범위 안에서만 글을 보여준다`() {
 		fun user(nickname: String): String {
 			val credentials = mapOf("email" to "${UUID.randomUUID()}@example.com", "password" to "feed-test-password")

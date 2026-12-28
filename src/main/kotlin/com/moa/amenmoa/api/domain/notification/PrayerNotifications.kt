@@ -71,7 +71,7 @@ internal class PrayerNotifications(
                 CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN finish_event.seconds END AS duration_seconds
             FROM prayer_notifications n
             $visibleTargets
-            LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id AND (c.author_id IS NULL OR EXISTS (SELECT 1 FROM accounts commenter WHERE commenter.id=c.author_id AND commenter.withdrawal_requested_at IS NULL))
+            LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id AND (c.author_id IS NULL OR EXISTS (SELECT 1 FROM visible_accounts commenter WHERE commenter.id=c.author_id AND commenter.withdrawal_requested_at IS NULL))
             LEFT JOIN prayer_notification_preferences pref ON pref.account_id = n.account_id
             WHERE n.account_id = ? AND n.id < ? AND (? IS NULL OR n.id = ?) AND ($visible)
             ORDER BY n.id DESC LIMIT ?
@@ -191,7 +191,7 @@ internal class PrayerNotifications(
             INSERT INTO prayer_notifications (account_id, kind, target_id, topic_id, created_at)
             SELECT DISTINCT recorded.account_id, 'PRAYER_ANSWER', ?, t.id, UTC_TIMESTAMP(6)
             FROM prayer_records recorded JOIN prayer_feed_topics t ON t.id = recorded.topic_id
-            JOIN accounts a ON a.id = recorded.account_id AND a.withdrawal_requested_at IS NULL
+            JOIN visible_accounts a ON a.id = recorded.account_id AND a.withdrawal_requested_at IS NULL
             WHERE t.id = ? AND recorded.account_id <> t.author_id AND recorded.deleted_at IS NULL
               AND recorded.seconds > 0 AND (${PrayerTopics.accessFor("recorded.account_id")})
             """.trimIndent(), answer, topic,
@@ -211,7 +211,7 @@ internal class PrayerNotifications(
         """
         SELECT m.account_id FROM prayer_topic_mentions m
         JOIN prayer_feed_topics t ON t.id = m.topic_id
-        JOIN accounts a ON a.id = m.account_id AND a.withdrawal_requested_at IS NULL
+        JOIN visible_accounts a ON a.id = m.account_id AND a.withdrawal_requested_at IS NULL
         JOIN prayer_topic_tags tag ON tag.topic_id = t.id AND tag.tag_key = CONCAT('@', a.nickname_key)
         LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
         WHERE m.topic_id = ? AND m.account_id <> ? AND COALESCE(p.mentions, TRUE)
@@ -224,7 +224,7 @@ internal class PrayerNotifications(
         if (code == "HEART") {
             jdbc.query(
                 """
-                SELECT a.id FROM prayer_feed_topics t JOIN accounts a ON a.id = t.author_id
+                SELECT a.id FROM prayer_feed_topics t JOIN visible_accounts a ON a.id = t.author_id
                 LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
                 WHERE t.id = ? AND a.id <> ? AND a.withdrawal_requested_at IS NULL AND COALESCE(p.heart_alerts, TRUE)
                 """.trimIndent(), { row, _ -> row.getLong(1) }, topic, actor,
@@ -257,7 +257,7 @@ internal class PrayerNotifications(
         val inserted = jdbc.update(
             """
             INSERT INTO prayer_notifications (account_id, kind, target_id, follower_id, created_at)
-            SELECT a.id, 'FOLLOW', ?, ?, UTC_TIMESTAMP(6) FROM accounts a
+            SELECT a.id, 'FOLLOW', ?, ?, UTC_TIMESTAMP(6) FROM visible_accounts a
             LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
             WHERE a.id = ? AND a.withdrawal_requested_at IS NULL AND COALESCE(p.follow_alerts, TRUE)
             """.trimIndent(), follower, follower, recipient,
@@ -270,8 +270,8 @@ internal class PrayerNotifications(
             """
             INSERT IGNORE INTO prayer_topic_timer_starts (actor_id, topic_id, session_id, actor_shared)
             SELECT actor.id, t.id, ?, TRUE FROM prayer_feed_topics t
-            JOIN accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
-            JOIN accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
+            JOIN visible_accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
+            JOIN visible_accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_notification_preferences p ON p.account_id = actor.id
             LEFT JOIN prayer_notification_preferences receiver ON receiver.account_id = author.id
             WHERE t.id = ? AND author.id <> actor.id AND COALESCE(p.share_prayer_start, TRUE)
@@ -302,8 +302,8 @@ internal class PrayerNotifications(
             """
             INSERT IGNORE INTO prayer_topic_timer_finishes (actor_id, topic_id, entry_id, seconds)
             SELECT actor.id, t.id, ?, ? FROM prayer_feed_topics t
-            JOIN accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
-            JOIN accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
+            JOIN visible_accounts actor ON actor.id = ? AND actor.withdrawal_requested_at IS NULL
+            JOIN visible_accounts author ON author.id = t.author_id AND author.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_notification_preferences p ON p.account_id = actor.id
             LEFT JOIN prayer_notification_preferences receiver ON receiver.account_id = author.id
             WHERE t.id = ? AND author.id <> actor.id AND COALESCE(p.share_prayer_start, TRUE)
@@ -383,7 +383,7 @@ internal class PrayerNotifications(
             val inserted = jdbc.update(
                 """
                 INSERT IGNORE INTO prayer_notifications (account_id, kind, target_id, topic_id, comment_id)
-                SELECT a.id, ?, ?, t.id, ? FROM accounts a JOIN prayer_feed_topics t ON t.id = ?
+                SELECT a.id, ?, ?, t.id, ? FROM visible_accounts a JOIN prayer_feed_topics t ON t.id = ?
                 WHERE a.id = ? AND a.withdrawal_requested_at IS NULL AND (${PrayerTopics.accessFor("a.id")})
                 """.trimIndent(), kind.name, comment, comment, topic, recipient,
             )
@@ -409,7 +409,7 @@ internal class PrayerNotifications(
 
             val recipients = jdbc.query(
                 """
-                SELECT a.id FROM accounts a JOIN (
+                SELECT a.id FROM visible_accounts a JOIN (
                     SELECT account_id FROM prayer_room_guests WHERE room_id = ?
                     UNION
                     SELECT m.account_id FROM prayer_room_groups g
@@ -446,7 +446,7 @@ internal class PrayerNotifications(
             """
             SELECT r.recipient_id FROM prayer_goal_recipients r
             JOIN prayer_follows f ON f.follower_id = r.recipient_id AND f.followed_id = r.account_id
-            JOIN accounts a ON a.id = r.recipient_id AND a.withdrawal_requested_at IS NULL
+            JOIN visible_accounts a ON a.id = r.recipient_id AND a.withdrawal_requested_at IS NULL
             WHERE r.account_id = ?
             """.trimIndent(), { row, _ -> row.getLong(1) }, account,
         )
@@ -505,19 +505,19 @@ internal class PrayerNotifications(
         """
         const val visibleTargets = """
             LEFT JOIN prayer_goal_events goal_event ON goal_event.id = n.goal_event_id
-            LEFT JOIN accounts goal_actor ON goal_actor.id = goal_event.account_id AND goal_actor.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts goal_actor ON goal_actor.id = goal_event.account_id AND goal_actor.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_feed_topics t ON t.id = n.topic_id
             LEFT JOIN prayer_groups g ON g.id = n.group_id
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
-            LEFT JOIN accounts room_inviter ON room_inviter.id = n.room_inviter_id AND room_inviter.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts room_inviter ON room_inviter.id = n.room_inviter_id AND room_inviter.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_mention_digests dg ON dg.id = n.digest_id
-            LEFT JOIN accounts follower ON follower.id = n.follower_id AND follower.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts follower ON follower.id = n.follower_id AND follower.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_timer_starts started_event ON started_event.id = n.timer_start_id AND started_event.actor_shared
-            LEFT JOIN accounts timer_actor ON timer_actor.id = started_event.actor_id AND timer_actor.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts timer_actor ON timer_actor.id = started_event.actor_id AND timer_actor.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_timer_finishes finish_event ON finish_event.id = n.timer_finish_id
-            LEFT JOIN accounts finish_actor ON finish_actor.id = finish_event.actor_id AND finish_actor.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts finish_actor ON finish_actor.id = finish_event.actor_id AND finish_actor.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_heart_events heart_event ON heart_event.id = n.heart_event_id
-            LEFT JOIN accounts heart_actor ON heart_actor.id = heart_event.actor_id AND heart_actor.withdrawal_requested_at IS NULL
+            LEFT JOIN visible_accounts heart_actor ON heart_actor.id = heart_event.actor_id AND heart_actor.withdrawal_requested_at IS NULL
         """
         val visible = """
             (g.id IS NOT NULL AND (n.kind <> 'GROUP_REQUEST' OR g.owner_id = n.account_id))

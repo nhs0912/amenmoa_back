@@ -15,7 +15,7 @@ internal data class AvatarUpload(val png: String)
 @Service
 internal class PrayerAvatars(private val jdbc: JdbcTemplate) {
     fun read(account: Long, version: String): ByteArray = jdbc.query(
-        "SELECT avatar_png FROM accounts WHERE id = ? AND avatar_version = ?",
+        "SELECT avatar_png FROM visible_accounts WHERE id = ? AND avatar_version = ?",
         { row, _ -> row.getBytes(1) }, account, version,
     ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "프로필 사진을 찾지 못했어요.")
 

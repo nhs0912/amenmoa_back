@@ -54,6 +54,7 @@ class SupabaseAccountService internal constructor(
     fun resolve(jwt: Jwt): AccountResponse {
         val subject = subject(jwt)
         val existing = accounts.findBySupabaseUserId(subject)
+        if (existing != null && existing.memberStatus != "ACTIVE") throw AccountException(AccountFailure.INVALID_CREDENTIALS)
         if (existing?.withdrawalRequestedAt != null) withdrawalPending()
         if (existing == null) {
             // After the purge, a signed token issued before deletion must not recreate an account.

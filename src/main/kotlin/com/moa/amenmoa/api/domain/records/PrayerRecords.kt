@@ -39,7 +39,7 @@ internal class PrayerRecords(
             t.id AS topic_id, a.nickname AS topic_author
         FROM prayer_records r
         LEFT JOIN prayer_feed_topics t ON t.id = r.topic_id AND (${PrayerTopics.accessFor("r.account_id")})
-        LEFT JOIN accounts a ON a.id = t.author_id
+        LEFT JOIN visible_accounts a ON a.id = t.author_id
         WHERE r.account_id = ? AND r.deleted_at IS NULL
         ORDER BY r.prayed_at DESC, r.entry_id DESC
         """.trimIndent(),

@@ -167,7 +167,7 @@ internal class PrayerFeed(
             """
             DELETE t FROM prayer_feed_topics t LEFT JOIN prayer_groups g ON g.id = t.group_id
             WHERE t.id = ? AND (t.author_id = ? OR (t.visibility = 'GROUP' AND g.owner_id = ?)
-                OR EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN'))
+                OR EXISTS (SELECT 1 FROM visible_accounts WHERE id = ? AND role = 'ADMIN'))
             """.trimIndent(),
             id, account, account, account,
         )
@@ -234,7 +234,7 @@ internal class PrayerFeed(
             inserted += jdbc.update(
                 """
                 INSERT IGNORE INTO prayer_topic_recipients (topic_id, account_id)
-                SELECT ?, id FROM accounts WHERE id = ? AND withdrawal_requested_at IS NULL
+                SELECT ?, id FROM visible_accounts WHERE id = ? AND withdrawal_requested_at IS NULL
                 """.trimIndent(),
                 topicId, recipient,
             )
@@ -258,7 +258,7 @@ internal class PrayerFeed(
 
     fun following(account: Long): List<FollowedPerson> = jdbc.query(
         """
-        SELECT a.id, a.nickname FROM prayer_follows f JOIN accounts a ON a.id = f.followed_id
+        SELECT a.id, a.nickname FROM prayer_follows f JOIN visible_accounts a ON a.id = f.followed_id
         WHERE f.follower_id = ? ORDER BY a.nickname, a.id
         """.trimIndent(),
         { row, _ -> FollowedPerson(row.getString("id"), row.getString("nickname")) }, account,
@@ -272,7 +272,7 @@ internal class PrayerFeed(
             invalid("팔로우할 친구의 닉네임을 확인해 주세요.")
         }
         val id = jdbc.query(
-            "SELECT id FROM accounts WHERE nickname_key = ?",
+            "SELECT id FROM visible_accounts WHERE nickname_key = ?",
             { row, _ -> row.getLong("id") }, key,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "해당 닉네임의 친구를 찾지 못했어요.")
         followById(account, id)
@@ -390,7 +390,7 @@ internal class PrayerFeed(
             ) AS calendar_available,
             (SELECT COUNT(*) FROM prayer_follows WHERE followed_id = a.id) AS follower_count,
             (SELECT COUNT(*) FROM prayer_follows WHERE follower_id = a.id) AS following_count
-        FROM accounts a CROSS JOIN (SELECT ? AS id) viewer
+        FROM visible_accounts a CROSS JOIN (SELECT ? AS id) viewer
         LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
     """.trimIndent()
 
@@ -419,7 +419,7 @@ internal class PrayerFeed(
     @Transactional
     fun deleteGroup(account: Long, group: Long, confirmation: String) {
         val removed = jdbc.update(
-            "DELETE FROM prayer_groups WHERE id = ? AND CAST(name AS BINARY) = CAST(? AS BINARY) AND EXISTS (SELECT 1 FROM accounts WHERE id = ? AND role = 'ADMIN')",
+            "DELETE FROM prayer_groups WHERE id = ? AND CAST(name AS BINARY) = CAST(? AS BINARY) AND EXISTS (SELECT 1 FROM visible_accounts WHERE id = ? AND role = 'ADMIN')",
             group, confirmation, account,
         )
         if (removed == 0) throw FeedFailure(HttpStatus.NOT_FOUND, "모임을 찾을 수 없어요.")
@@ -428,7 +428,7 @@ internal class PrayerFeed(
     fun groups(account: Long): List<FeedGroup> = jdbc.query(
         """
         SELECT g.id, g.name, IF(g.owner_id = m.account_id, g.short_code, NULL) AS invite_code, g.is_public,
-            EXISTS (SELECT 1 FROM accounts WHERE id = m.account_id AND role = 'ADMIN') AS can_delete
+            EXISTS (SELECT 1 FROM visible_accounts WHERE id = m.account_id AND role = 'ADMIN') AS can_delete
         FROM prayer_group_members m JOIN prayer_groups g ON g.id = m.group_id
         WHERE m.account_id = ? ORDER BY g.name, g.id
         """.trimIndent(),
@@ -441,7 +441,7 @@ internal class PrayerFeed(
         FROM prayer_groups g
         JOIN prayer_group_members viewer ON viewer.group_id = g.id AND viewer.account_id = ?
         JOIN prayer_group_members m ON m.group_id = g.id
-        JOIN accounts a ON a.id = m.account_id
+        JOIN visible_accounts a ON a.id = m.account_id
         WHERE g.id = ? ORDER BY owner DESC, a.nickname, a.id
         """.trimIndent(),
         { row, _ ->
@@ -484,7 +484,7 @@ internal class PrayerFeed(
                 account, name, invite, shortCode, key, request.public,
             )
             val group = jdbc.query(
-                "SELECT id, name, short_code AS invite_code, is_public, (SELECT role = 'ADMIN' FROM accounts WHERE id = owner_id) AS can_delete FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
+                "SELECT id, name, short_code AS invite_code, is_public, (SELECT role = 'ADMIN' FROM visible_accounts WHERE id = owner_id) AS can_delete FROM prayer_groups WHERE owner_id = ? AND request_id = ? FOR UPDATE",
                 groupMapper, account, key,
             ).firstOrNull()
             if (group != null) {
@@ -494,7 +494,7 @@ internal class PrayerFeed(
                     jdbc.update(
                         """
                         INSERT INTO prayer_group_invitations (group_id, account_id)
-                        SELECT ?, a.id FROM accounts a
+                        SELECT ?, a.id FROM visible_accounts a
                         WHERE a.id = ? AND NOT EXISTS (
                             SELECT 1 FROM prayer_group_members WHERE group_id = ? AND account_id = a.id
                         )

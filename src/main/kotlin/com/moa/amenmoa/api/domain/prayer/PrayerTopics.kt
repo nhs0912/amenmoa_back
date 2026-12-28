@@ -156,7 +156,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             """
             SELECT h.account_id, a.nickname, a.name, a.avatar_version,
                 a.id = ? AS mine, f.followed_id IS NOT NULL AS followed
-            FROM $source JOIN accounts a ON a.id = h.account_id
+            FROM $source JOIN visible_accounts a ON a.id = h.account_id
             LEFT JOIN prayer_follows f ON f.follower_id = ? AND f.followed_id = a.id
             WHERE $condition AND a.withdrawal_requested_at IS NULL AND h.account_id < ?
                 AND (? = '' OR LOCATE(?, a.nickname) > 0 OR LOCATE(?, a.name) > 0)
@@ -176,7 +176,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         val rows = jdbc.query(
             """
             SELECT r.account_id, a.nickname, a.name, a.avatar_version
-            FROM prayer_records r JOIN accounts a ON a.id = r.account_id
+            FROM prayer_records r JOIN visible_accounts a ON a.id = r.account_id
             WHERE r.topic_id = ? AND r.account_id < ? AND r.seconds > 0
             GROUP BY r.account_id, a.nickname, a.name, a.avatar_version
             ORDER BY r.account_id DESC LIMIT ?
@@ -194,7 +194,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
      */
     fun requireVisible(account: Long, id: Long, commenting: Boolean = false): TopicVisibility {
         val topic = jdbc.query(
-            "SELECT author_id, visibility, group_id, comments_enabled FROM prayer_feed_topics WHERE id = ? FOR SHARE",
+            "SELECT author_id, visibility, group_id, comments_enabled FROM prayer_feed_topics WHERE id = ? AND author_id IN (SELECT id FROM visible_accounts) FOR SHARE",
             { row, _ ->
                 TopicAccess(
                     row.getLong("author_id"),
@@ -247,7 +247,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 """
                 SELECT r.topic_id, a.id, a.nickname
                 FROM prayer_topic_recipients r
-                JOIN accounts a ON a.id = r.account_id
+                JOIN visible_accounts a ON a.id = r.account_id
                 WHERE r.topic_id IN ($recipientPlaceholders) AND a.withdrawal_requested_at IS NULL
                 ORDER BY a.nickname, a.id
                 """.trimIndent(),
@@ -262,7 +262,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                     ROW_NUMBER() OVER (PARTITION BY h.topic_id ORDER BY h.account_id DESC) AS position_in_topic
                 FROM prayer_topic_reactions h
                 JOIN prayer_follows f ON f.followed_id = h.account_id AND f.follower_id = ?
-                JOIN accounts a ON a.id = h.account_id
+                JOIN visible_accounts a ON a.id = h.account_id
                 WHERE h.topic_id IN ($placeholders) AND h.reaction_code = 'HEART'
             ) hearts WHERE position_in_topic <= 2
             ORDER BY topic_id, position_in_topic
@@ -336,7 +336,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         """.trimIndent()
 
         fun accessFor(account: String) =
-            "(t.author_id = $account AND t.visibility <> 'GROUP') OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${friendAccess(account)} OR ${groupAccess(account)}"
+            "EXISTS (SELECT 1 FROM visible_accounts va WHERE va.id=t.author_id) AND ((t.author_id = $account AND t.visibility <> 'GROUP') OR t.visibility = 'PUBLIC' OR ${followerAccess(account)} OR ${friendAccess(account)} OR ${groupAccess(account)})"
 
         fun hasInteraction(table: String, condition: String = "") =
             "EXISTS (SELECT 1 FROM $table i WHERE i.topic_id = t.id AND i.account_id = $viewer $condition)"
@@ -346,7 +346,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 t.hide_like_count, t.hide_share_count, t.comments_enabled,
                 t.author_id = $viewer AS mine,
                 (t.author_id = $viewer OR (t.visibility = 'GROUP' AND g.owner_id = $viewer)
-                    OR EXISTS (SELECT 1 FROM accounts WHERE id = $viewer AND role = 'ADMIN')) AS can_delete,
+                    OR EXISTS (SELECT 1 FROM visible_accounts WHERE id = $viewer AND role = 'ADMIN')) AS can_delete,
                 (SELECT COUNT(*) FROM prayer_topic_readers WHERE topic_id = t.id) AS reader_count,
                 (SELECT MAX(id) FROM prayer_topic_answers WHERE topic_id = t.id) AS latest_answer,
                 (SELECT COUNT(*) FROM guest_prayers WHERE topic_id = t.id AND total_seconds > 0) AS guests,
@@ -360,10 +360,10 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
                 ${hasInteraction("prayer_topic_bookmarks")} AS saved,
                 (SELECT ra.nickname FROM prayer_topic_reposts rr
                     JOIN prayer_follows rf ON rf.followed_id = rr.account_id
-                    JOIN accounts ra ON ra.id = rr.account_id
+                    JOIN visible_accounts ra ON ra.id = rr.account_id
                     WHERE rr.topic_id = t.id AND rf.follower_id = $viewer AND (${accessFor("rr.account_id")})
                     ORDER BY rr.created_at DESC, rr.account_id DESC LIMIT 1) AS reposted_by
-            FROM prayer_feed_topics t JOIN accounts a ON a.id = t.author_id
+            FROM prayer_feed_topics t JOIN visible_accounts a ON a.id = t.author_id
             CROSS JOIN (SELECT CAST(? AS SIGNED) AS account_id) viewer
             LEFT JOIN prayer_groups g ON g.id = t.group_id
         """.trimIndent()

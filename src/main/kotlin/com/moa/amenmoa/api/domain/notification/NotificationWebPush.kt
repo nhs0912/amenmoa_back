@@ -102,7 +102,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             FROM prayer_notification_deliveries d
             JOIN prayer_notifications n ON n.id = d.notification_id AND n.read_at IS NULL
             JOIN web_push_subscriptions s ON s.endpoint_hash = d.endpoint_hash AND s.account_id = n.account_id
-            JOIN accounts a ON a.id = s.account_id AND a.withdrawal_requested_at IS NULL
+            JOIN visible_accounts a ON a.id = s.account_id AND a.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_notification_preferences p ON p.account_id = s.account_id
             ${PrayerNotifications.visibleTargets}
             WHERE d.retry_after <= UTC_TIMESTAMP(6) AND d.expires_at > UTC_TIMESTAMP(6)
@@ -164,9 +164,9 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
             LEFT(COALESCE(g.name, t.title, r.title, CAST(dg.prayer_day AS CHAR), follower.nickname, goal_actor.nickname), 120) AS subject
         FROM prayer_notifications n
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
-        JOIN accounts a ON a.id = n.account_id AND a.withdrawal_requested_at IS NULL
+        JOIN visible_accounts a ON a.id = n.account_id AND a.withdrawal_requested_at IS NULL
         LEFT JOIN prayer_notification_preferences p ON p.account_id = n.account_id
-        LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id AND (c.author_id IS NULL OR EXISTS (SELECT 1 FROM accounts commenter WHERE commenter.id=c.author_id AND commenter.withdrawal_requested_at IS NULL))
+        LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id AND (c.author_id IS NULL OR EXISTS (SELECT 1 FROM visible_accounts commenter WHERE commenter.id=c.author_id AND commenter.withdrawal_requested_at IS NULL))
         ${PrayerNotifications.visibleTargets}
         WHERE n.id = ? AND n.account_id = ? AND n.read_at IS NULL
           AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})

@@ -45,6 +45,10 @@ class Account(
     @Column(name = "withdrawal_requested_at")
     val withdrawalRequestedAt: Instant? = null,
 
+    @get:JsonIgnore
+    @Column(name = "member_status", length = 16, insertable = false, updatable = false)
+    val memberStatus: String = "ACTIVE",
+
     @Column(name = "created_at", nullable = false, updatable = false)
     val createdAt: Instant = Instant.now(),
 ) {

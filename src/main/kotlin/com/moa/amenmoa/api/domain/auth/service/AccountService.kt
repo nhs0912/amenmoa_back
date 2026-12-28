@@ -83,7 +83,7 @@ class AccountService(
         val account = accounts.findByEmail(normalizedEmail)
         val passwordHash = account?.passwordHash
         val matches = passwordEncoder.matches(password, passwordHash ?: unknownAccountHash)
-        if (!matches || account == null || passwordHash == null) rejectLogin(account?.id)
+        if (!matches || account == null || account.memberStatus != "ACTIVE" || passwordHash == null) rejectLogin(account?.id)
 
         val response = tokens.start(account.id)
         loginHistory.record(account.id, LoginOutcome.SUCCESS)
