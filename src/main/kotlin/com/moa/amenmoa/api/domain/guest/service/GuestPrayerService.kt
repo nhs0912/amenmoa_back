@@ -30,7 +30,7 @@ internal class GuestPrayerService(private val repository: GuestPrayerRepository)
     fun finish(token: String, input: GuestFinish): Map<String, Int> {
         val id = topic(token, true).id
         if (input.seconds !in 1..14400) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
-        val seconds = repository.finish(id, input.guest, input.session, input.seconds) ?: throw ResponseStatusException(HttpStatus.CONFLICT)
+        val seconds = repository.finish(id, input.guest, input.session, input.seconds, input.visitor) ?: throw ResponseStatusException(HttpStatus.CONFLICT)
         return mapOf("seconds" to seconds.toInt())
     }
 }

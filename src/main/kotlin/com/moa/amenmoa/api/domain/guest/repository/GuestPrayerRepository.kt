@@ -30,7 +30,7 @@ internal class GuestPrayerRepository(private val jdbc: JdbcTemplate) {
         )
     }
 
-    fun finish(id: Long, guest: UUID, session: UUID, seconds: Int): Number? {
+    fun finish(id: Long, guest: UUID, session: UUID, seconds: Int, visitor: UUID? = null): Number? {
         val keys = arrayOf<Any>(id, guest.toString(), session.toString())
         // A retry after a lost response must return the original duration.
         val recorded = jdbc.update(
@@ -44,6 +44,11 @@ internal class GuestPrayerRepository(private val jdbc: JdbcTemplate) {
         if (recorded == 1) {
             jdbc.update("""INSERT INTO guest_prayer_events(topic_id,guest,seconds,finished_at)
                 VALUES (?,?,?,UTC_TIMESTAMP(6))""", id, guest.toString(), seconds)
+            if (visitor != null) jdbc.update(
+                """INSERT INTO growth_guest(visitor,day_key,first_seen)
+                   VALUES (UNHEX(SHA2(?,256)),DATE(UTC_TIMESTAMP()+INTERVAL 9 HOUR),UTC_TIMESTAMP(6))
+                   ON DUPLICATE KEY UPDATE first_seen=first_seen""", visitor.toString(),
+            )
         }
         return jdbc.queryForList(
             "SELECT last_seconds FROM guest_prayers WHERE topic_id = ? AND guest = ? AND session_id = ?",

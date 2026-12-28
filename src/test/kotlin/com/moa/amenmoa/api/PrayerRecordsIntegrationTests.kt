@@ -217,14 +217,22 @@ class PrayerRecordsIntegrationTests {
         val content = json.readTree(request("POST", 200, path = "$page/content").body())
         assertEquals("<script>alert(1)</script>", content.path("body").stringValue())
         val guest = UUID.randomUUID().toString()
+        val visitor = UUID.randomUUID().toString()
         repeat(2) {
             val start = request("POST", 200, body = mapOf("guest" to guest), path = "$page/start")
             val session = json.readTree(start.body()).path("session").stringValue()
-            val body = mapOf("guest" to guest, "session" to session, "seconds" to 30)
+            val body = mapOf("guest" to guest, "session" to session, "seconds" to 30, "visitor" to visitor)
             request("POST", 409, body = body, path = "$page/finish")
             jdbc.update("UPDATE guest_prayers SET started_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE guest = ?", guest)
             repeat(2) { request("POST", 200, body = body, path = "$page/finish") }
         }
+        val newAccount = testAccount()
+        repeat(2) {
+            request("POST", 204, newAccount.second, body = mapOf("visitor" to visitor), path = "/api/v1/discovery/conversion")
+        }
+        assertEquals(1, jdbc.queryForObject(
+            "SELECT COUNT(converted) FROM growth_guest WHERE visitor=UNHEX(SHA2(?,256))", Int::class.java, visitor,
+        ))
         val stats = jdbc.queryForMap("SELECT COUNT(*) AS people, SUM(total_seconds) AS duration FROM guest_prayers WHERE guest = ?", guest)
         assertEquals(1, (stats["people"] as Number).toInt())
         assertEquals(60, (stats["duration"] as Number).toInt())
@@ -282,6 +290,27 @@ class PrayerRecordsIntegrationTests {
         assertEquals(1, jdbc.queryForObject(
             "SELECT COUNT(*) FROM growth_visits WHERE visitor=UNHEX(SHA2(?,256))", Int::class.java, visitor,
         ))
+    }
+
+    @Test
+    fun returnWindowCountsOnlyDaysOneThroughSeven() {
+        val today = LocalDate.now(ZoneOffset.ofHours(9))
+        val growth = com.moa.amenmoa.api.domain.growth.GrowthRepository(jdbc)
+        fun summary() = growth.summary(today.minusDays(6))
+        val before = summary()
+        val signup = today.minusDays(8).atStartOfDay().minusHours(9)
+        val id = testAccount().first
+        jdbc.update("UPDATE accounts SET created_at=? WHERE id=?", signup, id)
+        fun login(day: Long) {
+            jdbc.update("INSERT INTO auth_login_history(account_id,outcome,occurred_at) VALUES (?,'SUCCESS',?)", id, signup.plusDays(day))
+        }
+        login(0)
+        login(8)
+        assertEquals(before.getValue("eligible")+1, summary()["eligible"])
+        assertEquals(before["returned"], summary()["returned"])
+        login(1)
+        login(7)
+        assertEquals(before.getValue("returned")+1, summary()["returned"])
     }
 
     private fun accountToken(): String = testAccount().second

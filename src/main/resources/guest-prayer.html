@@ -29,7 +29,7 @@ button:disabled{opacity:.6}small{display:block;color:#52675e;margin-top:12px}
 <button id="reveal">기도제목 보기</button><div id="prayer" hidden>
 <section><output role="timer">00:00</output>
 <button>기도 시작</button>
-<small role="status">로그인 없이 참여할 수 있어요. 완료하면 비로그인 인원과 시간에 반영돼요.</small></section></div></main>
+<small role="status">로그인 없이 참여할 수 있어요. 완료하면 비로그인 인원과 시간에 반영돼요.</small><a id="join" hidden href="/" style="color:#125345;font-weight:700">아멘모아에서 계속하기 →</a></section></div></main>
 <script>
 const button=document.querySelector('section button'), clock=document.querySelector('output'), hint=document.querySelector('small')
 let guest, session, started, interval, seconds
@@ -85,7 +85,15 @@ button.onclick=async()=>{
       if(!seconds) seconds=tick()
       if(!seconds) return
       clearInterval(interval)
-      await post('finish',{guest,session,seconds})
+      let visitor
+      try {
+        const key='amenmoa.growth.visitor'
+        const id=localStorage.getItem(key) || crypto.randomUUID()
+        localStorage.setItem(key,id)
+        if (/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) visitor=id
+      } catch { /* Storage is optional. */ }
+      await post('finish',{guest,session,seconds,visitor})
+      document.getElementById('join').hidden=false
       session=seconds=null
       button.textContent='다시 기도하기'
       hint.textContent='기도 시간이 기록됐어요. 함께해 주셔서 감사합니다.'

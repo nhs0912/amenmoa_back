@@ -19,14 +19,17 @@ internal class GrowthRepository(private val db: JdbcTemplate) {
     )
 
     // Attribute only to a logged-out visit preceding this account's creation.
-    fun convert(key: String, account: Long) = db.update(
-        """UPDATE IGNORE growth_visits
+    @org.springframework.transaction.annotation.Transactional
+    fun convert(key: String, account: Long) {
+        for (table in listOf("growth_visits", "growth_guest")) db.update(
+        """UPDATE IGNORE $table
            SET converted=UNHEX(SHA2(CONCAT('account:',?),256))
            WHERE visitor=UNHEX(SHA2(?,256)) AND converted IS NULL
              AND first_seen >= UTC_TIMESTAMP(6) - INTERVAL 7 DAY
              AND first_seen <= (SELECT created_at FROM accounts WHERE id=? AND withdrawal_requested_at IS NULL)
            ORDER BY first_seen DESC LIMIT 1""", account, key, account,
-    )
+        )
+    }
 
     fun summary(start: LocalDate): Map<String, Long> {
         val since = start.atStartOfDay().minusHours(9)
@@ -41,11 +44,30 @@ internal class GrowthRepository(private val db: JdbcTemplate) {
         result["guestPeople"] = count("SELECT COUNT(DISTINCT guest) FROM guest_prayer_events WHERE finished_at>=?")
         result["guestCompleted"] = count("SELECT COUNT(*) FROM guest_prayer_events WHERE finished_at>=?")
         result["memberCompleted"] = count("SELECT COUNT(*) FROM prayer_records WHERE seconds>0 AND deleted_at IS NULL AND prayed_at>=?")
+        result["guestBrowsers"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_guest WHERE first_seen>=?")
+        result["guestConverted"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_guest WHERE first_seen>=? AND converted IS NOT NULL")
+        // Complete KST signup days only. Observe local days 1 through 7 inclusive.
+        val cohortEnd = LocalDate.now(java.time.ZoneOffset.ofHours(9)).atStartOfDay().minusHours(9).minusDays(7)
+        db.query(
+            """SELECT COUNT(*), COALESCE(SUM(
+                 EXISTS (SELECT 1 FROM auth_login_history h WHERE h.account_id=a.id AND h.outcome='SUCCESS'
+                         AND h.occurred_at>=a.next_day AND h.occurred_at<a.next_day+INTERVAL 7 DAY)
+                 OR EXISTS (SELECT 1 FROM prayer_records p WHERE p.account_id=a.id AND p.deleted_at IS NULL
+                         AND p.seconds>0 AND p.prayed_at>=a.next_day AND p.prayed_at<a.next_day+INTERVAL 7 DAY)
+               ),0)
+               FROM (SELECT id, DATE(created_at+INTERVAL 9 HOUR)+INTERVAL 15 HOUR AS next_day
+                     FROM accounts WHERE created_at>=? AND created_at<? AND withdrawal_requested_at IS NULL) a""",
+            { row, _ ->
+                result["eligible"] = row.getLong(1)
+                result["returned"] = row.getLong(2)
+            }, since.minusDays(7), cohortEnd,
+        )
         return result
     }
 
     @Scheduled(fixedDelay = 86400000)
     fun purge() {
+        db.update("DELETE FROM growth_guest WHERE first_seen<UTC_TIMESTAMP()-INTERVAL 37 DAY")
         db.update("DELETE FROM growth_visits WHERE first_seen<UTC_TIMESTAMP()-INTERVAL 37 DAY")
     }
 }
