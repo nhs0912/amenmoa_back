@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
@@ -61,10 +62,17 @@ class SupabaseAccountController(
         accounts.verifyContactEmail(jwt, request.email, request.code, request.linkToken)
     }
 
+    @GetMapping(ACCOUNT_WITHDRAWAL_PATH)
+    fun withdrawalStatus(@AuthenticationPrincipal jwt: Jwt) = accounts.withdrawalStatus(jwt)
+
+    @PostMapping("$ACCOUNT_WITHDRAWAL_PATH/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun restore(@AuthenticationPrincipal jwt: Jwt) = accounts.restore(jwt)
+
     @PostMapping(ACCOUNT_WITHDRAWAL_PATH)
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun requestWithdrawal(@AuthenticationPrincipal jwt: Jwt) {
-        accounts.requestWithdrawal(jwt)
+    fun requestWithdrawal(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) deadlineMinute: Long?) {
+        accounts.requestWithdrawal(jwt, deadlineMinute)
     }
 
     @GetMapping(CURRENT_ACCOUNT_PATH)

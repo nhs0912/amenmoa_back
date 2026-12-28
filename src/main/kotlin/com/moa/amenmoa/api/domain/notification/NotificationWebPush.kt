@@ -166,7 +166,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         JOIN web_push_subscriptions s ON s.endpoint_hash = ? AND s.account_id = n.account_id
         JOIN accounts a ON a.id = n.account_id AND a.withdrawal_requested_at IS NULL
         LEFT JOIN prayer_notification_preferences p ON p.account_id = n.account_id
-        LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
+        LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id AND (c.author_id IS NULL OR EXISTS (SELECT 1 FROM accounts commenter WHERE commenter.id=c.author_id AND commenter.withdrawal_requested_at IS NULL))
         ${PrayerNotifications.visibleTargets}
         WHERE n.id = ? AND n.account_id = ? AND n.read_at IS NULL
           AND (${PrayerNotifications.pushEnabled}) AND (${PrayerNotifications.visible})

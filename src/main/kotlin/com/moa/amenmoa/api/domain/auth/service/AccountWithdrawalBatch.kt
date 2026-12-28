@@ -19,12 +19,13 @@ internal class AccountWithdrawalScheduling
 internal class AccountWithdrawalBatch(
     private val jdbc: JdbcTemplate,
     private val transactions: TransactionTemplate,
+    private val mail: WithdrawalMail,
     private val admin: SupabaseAccountAdmin,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
     // Leave the scheduling record in MySQL until both systems have been cleaned up.
-    @Scheduled(cron = "0 */15 * * * *", zone = "UTC")
+    @Scheduled(cron = "0 * * * * *", zone = "UTC")
     fun purgeDueAccounts() {
         val due = jdbc.query(
             """
@@ -37,8 +38,7 @@ internal class AccountWithdrawalBatch(
 
         for (account in due) {
             try {
-                admin.deleteUser(account.subject)
-                transactions.executeWithoutResult { purgeAccount(account.id) }
+                transactions.executeWithoutResult { purgeAccount(account) }
             } catch (error: Exception) {
                 // The next run can retry. Do not log provider responses, credentials, or email addresses.
                 log.warn("Account withdrawal purge will retry for account {} ({})", account.id, error.javaClass.simpleName)
@@ -46,13 +46,18 @@ internal class AccountWithdrawalBatch(
         }
     }
 
-    private fun purgeAccount(id: Long) {
+    private fun purgeAccount(account: DueAccount) {
+        val id = account.id
         val locked = jdbc.queryForList(
-            "SELECT id FROM accounts WHERE id = ? AND withdrawal_requested_at IS NOT NULL FOR UPDATE",
+            "SELECT id FROM accounts WHERE id = ? AND withdrawal_requested_at <= UTC_TIMESTAMP(6) - INTERVAL 7 DAY FOR UPDATE",
             Long::class.javaObjectType, id,
         )
         if (locked.isEmpty()) return
 
+        admin.deleteUser(account.subject)
+        mail.enqueue(id, true)
+        jdbc.update("""UPDATE prayer_topic_comments SET author_id=NULL, request_id=UUID(),
+            body='탈퇴한 회원입니다' WHERE author_id=?""", id)
         val groups = jdbc.queryForList(
             "SELECT id FROM prayer_groups WHERE owner_id = ? FOR UPDATE",
             Long::class.javaObjectType, id,

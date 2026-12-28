@@ -26,6 +26,7 @@ class SupabaseAccountService internal constructor(
     private val admin: SupabaseAccountAdmin,
     private val emailAvailability: SupabaseEmailAvailability,
     private val credentials: AccountCredentials,
+    private val withdrawalMail: WithdrawalMail,
     private val contactEmailDelivery: ContactEmailDelivery,
     private val passwordEncoder: PasswordEncoder,
 ) {
@@ -186,7 +187,31 @@ class SupabaseAccountService internal constructor(
         ) throw AccountException(AccountFailure.EMAIL_TAKEN)
     }
 
-    fun requestWithdrawal(jwt: Jwt) {
+    fun withdrawalStatus(jwt: Jwt): Map<String, Any> {
+        val requested = accounts.findBySupabaseUserId(subject(jwt))?.withdrawalRequestedAt
+        val now = java.time.Instant.now()
+        return mapOf("pending" to (requested != null), "now" to now.toEpochMilli(),
+            "deadline" to (requested ?: now).plusSeconds(604800).toEpochMilli())
+    }
+
+    @Transactional
+    fun restore(jwt: Jwt) {
+        val signedIn = (jwt.claims["amr"] as? List<*>)?.filterIsInstance<Map<*, *>>()
+            ?.filter { it["method"] in setOf("password", "oauth", "otp", "magiclink", "sso/saml", "sso/oidc") }
+            ?.mapNotNull { (it["timestamp"] as? Number)?.toLong() }?.maxOrNull()
+        if (jwt.hasClaim("client_id") || signedIn == null || signedIn > java.time.Instant.now().epochSecond + 30)
+            throw AccountException(AccountFailure.SUPABASE_REAUTHENTICATION_REQUIRED)
+        val updated = jdbc.update(
+            """UPDATE accounts SET withdrawal_requested_at=NULL
+               WHERE supabase_user_id=? AND withdrawal_requested_at > UTC_TIMESTAMP(6) - INTERVAL 7 DAY
+               AND withdrawal_requested_at < ?""",
+            subject(jwt), java.sql.Timestamp.from(java.time.Instant.ofEpochSecond(signedIn)),
+        )
+        if (updated != 1) withdrawalPending()
+    }
+
+    @Transactional
+    fun requestWithdrawal(jwt: Jwt, deadlineMinute: Long?) {
         admin.requireConfigured()
         val subject = subject(jwt)
         if (accounts.findBySupabaseUserId(subject)?.withdrawalRequestedAt != null) return
@@ -196,10 +221,14 @@ class SupabaseAccountService internal constructor(
             if (error.failure == AccountFailure.ACCOUNT_WITHDRAWAL_PENDING) return
             throw error
         }
-        jdbc.update(
-            "UPDATE accounts SET withdrawal_requested_at = UTC_TIMESTAMP(6) WHERE id = ? AND withdrawal_requested_at IS NULL",
-            account.id,
+        val updated = jdbc.update(
+            """UPDATE accounts SET withdrawal_requested_at = UTC_TIMESTAMP(6)
+               WHERE id = ? AND withdrawal_requested_at IS NULL
+               AND (? IS NULL OR TIMESTAMPDIFF(MINUTE,'1970-01-01', UTC_TIMESTAMP(6) + INTERVAL 7 DAY) = ?)""",
+            account.id, deadlineMinute, deadlineMinute,
         )
+        if (updated != 1) throw AccountException(AccountFailure.ACCOUNT_WITHDRAWAL_UNAVAILABLE)
+        withdrawalMail.enqueue(account.id, false)
     }
 
     private fun withdrawalPending(): Nothing = throw AccountException(AccountFailure.ACCOUNT_WITHDRAWAL_PENDING)

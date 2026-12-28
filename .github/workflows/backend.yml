@@ -50,6 +50,17 @@ jobs:
       - name: Test and build Spring Boot JAR
         run: ./gradlew --no-daemon test bootJar
 
+      - name: Verify MySQL account lifecycle tests ran
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          report, = pathlib.Path("build/test-results/test").glob("TEST-*.SupabaseAuthIntegrationTests.xml")
+          suite = ET.parse(report).getroot()
+          if not suite.findall("testcase") or int(suite.attrib["skipped"]):
+              raise SystemExit("Account integration tests missing or skipped")
+          print(f"MySQL account integration tests passed: {suite.attrib['tests']}")
+          PY
+
       - name: Stage backend JAR
         if: github.ref == 'refs/heads/dev' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: |

@@ -42,6 +42,30 @@ internal class ContactEmailDelivery(
             .retrieve().toBodilessEntity()
     }
 
+    fun withdrawal(email: String, language: String?, deadline: Long, complete: Boolean, keyId: String) {
+        if (key.isBlank()) unavailable()
+        val time = java.time.Instant.ofEpochMilli(deadline)
+        val local = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+            .withZone(java.time.ZoneId.of("Asia/Seoul")).format(time)
+        val (title, message) = when (language?.take(2)) {
+            "ko" -> if (complete) "회원 탈퇴가 완료됐어요" to "계정과 기도 데이터를 영구 삭제했어요. 이제 복구할 수 없어요."
+                else "회원 탈퇴를 신청했어요" to "삭제 예정 시각은 $local (한국 시간)입니다. 그 전에 로그인해 ‘계정 살리기’를 선택하면 복구할 수 있어요. 이후에는 복구할 수 없어요."
+            "ja" -> if (complete) "退会が完了しました" to "アカウントと祈りのデータを完全に削除しました。復元できません。"
+                else "退会申請を受け付けました" to "$local（日本時間）までにログインし、アカウントを復元できます。期限後は復元できません。"
+            else -> if (complete) "Account deleted" to "Your account and prayer data have been permanently deleted and cannot be recovered."
+                else "Account deletion requested" to "Sign in and select Restore account before ${time.toString().take(16).replace('T',' ')} UTC. Deletion is permanent after this deadline."
+        }
+        val link = if (complete) "" else """<a href="https://app.amenmoa.com/" style="color:#166455">app.amenmoa.com →</a>"""
+        http.post().uri("/emails")
+            .headers { it.setBearerAuth(key); it.set("Idempotency-Key", keyId) }
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(mapOf("from" to from, "to" to listOf(email), "subject" to "AmenMoa · $title",
+                "html" to """<div style="background:#faf8f3;padding:24px;font:16px/1.6 sans-serif;color:#173f35">
+                <div style="max-width:500px;margin:auto;background:white;border-radius:18px;padding:24px">
+                <strong>AmenMoa</strong><h2>$title</h2><p>$message</p>$link</div></div>"""))
+            .retrieve().toBodilessEntity()
+    }
+
     fun send(email: String, code: String, linkToken: String) {
         if (key.isBlank()) unavailable()
         try {

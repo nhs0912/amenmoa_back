@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional
 internal data class FeedComment(
     val id: String,
     val author: String,
-    val authorId: String,
+    val authorId: String?,
     val authorName: String?,
     val authorAvatarVersion: String?,
     val heartCount: Long,
@@ -130,13 +130,14 @@ internal class CommentService(
     private companion object {
         const val pageSize = 20
         val commentSelect = """
-            SELECT c.id, c.author_id, c.body, c.created_at, a.nickname, a.name, a.avatar_version,
+            SELECT c.id, a.id AS author_id, IF(a.id IS NULL,'탈퇴한 회원입니다',c.body) AS body,
+                c.created_at, COALESCE(a.nickname,'탈퇴한 회원') AS nickname, a.name, a.avatar_version,
                 c.answer_id, c.parent_id, pa.nickname AS parent_author,
                 ${AnswerReaction.entries.joinToString { "(SELECT COUNT(*) FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.reaction_code = '${it.name}') AS count_${it.name}" }},
                 (SELECT reaction_code FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.account_id = ?) AS my_reaction
-            FROM prayer_topic_comments c JOIN accounts a ON a.id = c.author_id
+            FROM prayer_topic_comments c LEFT JOIN accounts a ON a.id = c.author_id AND a.withdrawal_requested_at IS NULL
             LEFT JOIN prayer_topic_comments pc ON pc.id = c.parent_id
-            LEFT JOIN accounts pa ON pa.id = pc.author_id
+            LEFT JOIN accounts pa ON pa.id = pc.author_id AND pa.withdrawal_requested_at IS NULL
         """
 
         fun commentMapper(account: Long) = RowMapper { row, _ ->

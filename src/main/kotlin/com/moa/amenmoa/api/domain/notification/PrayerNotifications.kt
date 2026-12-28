@@ -71,7 +71,7 @@ internal class PrayerNotifications(
                 CASE WHEN COALESCE(pref.notification_previews, TRUE) THEN finish_event.seconds END AS duration_seconds
             FROM prayer_notifications n
             $visibleTargets
-            LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id
+            LEFT JOIN prayer_topic_comments c ON c.id = n.comment_id AND (c.author_id IS NULL OR EXISTS (SELECT 1 FROM accounts commenter WHERE commenter.id=c.author_id AND commenter.withdrawal_requested_at IS NULL))
             LEFT JOIN prayer_notification_preferences pref ON pref.account_id = n.account_id
             WHERE n.account_id = ? AND n.id < ? AND (? IS NULL OR n.id = ?) AND ($visible)
             ORDER BY n.id DESC LIMIT ?

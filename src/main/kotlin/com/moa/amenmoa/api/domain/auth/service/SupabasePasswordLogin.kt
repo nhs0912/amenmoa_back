@@ -46,7 +46,16 @@ internal class SupabasePasswordLogin(
         if (credentials.normalizeEmail(confirmedEmail) != email) {
             throw AccountException(AccountFailure.INVALID_CREDENTIALS)
         }
-        val account = accounts.resolve(jwt)
+        val account = try {
+            accounts.resolve(jwt)
+        } catch (failure: AccountException) {
+            if (failure.failure != AccountFailure.ACCOUNT_WITHDRAWAL_PENDING) throw failure
+            return json.createObjectNode().apply {
+                listOf("access_token", "refresh_token", "token_type", "expires_in", "expires_at", "user")
+                    .forEach { name -> session.get(name)?.let { set(name, it) } }
+                put("spring_credential_status", "withdrawal_pending")
+            }
+        }
         val status = if (user.hasVerifiedFactor()) {
             springCredentials.disable(account.id, attemptedAt)
             "mfa_enabled"

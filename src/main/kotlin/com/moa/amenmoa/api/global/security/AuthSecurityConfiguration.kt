@@ -101,7 +101,8 @@ internal class AuthSecurityConfiguration {
             registerCorsConfiguration(CURRENT_NICKNAME_PATH, localAccountCors("PUT"))
             registerCorsConfiguration("$CONTACT_EMAIL_PATH/request", localAccountCors("POST"))
             registerCorsConfiguration("$CONTACT_EMAIL_PATH/verify", localAccountCors("POST"))
-            registerCorsConfiguration(ACCOUNT_WITHDRAWAL_PATH, localAccountCors("POST"))
+            registerCorsConfiguration(ACCOUNT_WITHDRAWAL_PATH, localAccountCors("GET", "POST"))
+            registerCorsConfiguration("$ACCOUNT_WITHDRAWAL_PATH/restore", localAccountCors("POST"))
             registerCorsConfiguration("$CURRENT_ACCOUNT_PATH/profile", localAccountCors("PUT"))
             registerCorsConfiguration("$CURRENT_ACCOUNT_PATH/theme", localAccountCors("PUT"))
             registerCorsConfiguration("$CURRENT_ACCOUNT_PATH/language", localAccountCors("PUT"))
@@ -118,9 +119,9 @@ internal class AuthSecurityConfiguration {
             })
         }
 
-    private fun localAccountCors(method: String) = CorsConfiguration().apply {
+    private fun localAccountCors(vararg method: String) = CorsConfiguration().apply {
         allowedOrigins = listOf("http://localhost:3000", "http://127.0.0.1:3000")
-        allowedMethods = listOf(method)
+        allowedMethods = method.toList()
         allowedHeaders = listOf("Authorization", "Content-Type", "X-Installation")
     }
 

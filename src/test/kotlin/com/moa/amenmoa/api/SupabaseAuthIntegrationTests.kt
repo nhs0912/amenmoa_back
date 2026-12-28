@@ -225,11 +225,37 @@ class SupabaseAuthIntegrationTests {
     }
 
     @Test
+    fun `withdrawal requires fresh login and is reversible only before expiry`() {
+        val subject = UUID.randomUUID()
+        val token = accessToken(subject, "restore@example.test")
+        val id = json.readTree(request("GET", "/me", token).body()).path("id").longValue()
+        assertEquals(204, request("POST", "/me/withdrawal", token).statusCode())
+        val status = json.readTree(request("GET", "/me/withdrawal", token).body())
+        assertTrue(status.path("pending").booleanValue())
+        assertTrue(status.path("deadline").longValue() - status.path("now").longValue() in 604740000L..604800000L)
+        assertEquals(410, request("POST", "/me/withdrawal/restore", token).statusCode())
+        jdbc.update("UPDATE accounts SET withdrawal_requested_at=UTC_TIMESTAMP(6)-INTERVAL 6 DAY WHERE id=?", id)
+        val fresh = accessToken(subject, "restore@example.test")
+        assertEquals(204, request("POST", "/me/withdrawal/restore", fresh).statusCode())
+        assertEquals(200, request("GET", "/me", fresh).statusCode())
+        jdbc.update("UPDATE accounts SET withdrawal_requested_at=UTC_TIMESTAMP(6)-INTERVAL 7 DAY WHERE id=?", id)
+        assertEquals(410, request("POST", "/me/withdrawal/restore", fresh).statusCode())
+        jdbc.update("DELETE FROM accounts WHERE id=?", id)
+    }
+
+    @Test
     fun `withdrawal blocks access and purges only after seven days`() {
         val subject = UUID.randomUUID()
         val token = accessToken(subject, "withdrawal@example.test")
         val account = request("GET", "/me", token)
         val id = json.readTree(account.body()).path("id").longValue()
+        val other = json.readTree(request("GET", "/me", accessToken(UUID.randomUUID(), "other-owner@example.test")).body()).path("id").longValue()
+        jdbc.update("""INSERT INTO prayer_feed_topics(author_id,request_id,visibility,title,body,created_at)
+            VALUES (?,UUID(),'PRIVATE','title','body',UTC_TIMESTAMP(6))""", other)
+        val commentKey = UUID.randomUUID().toString()
+        jdbc.update("""INSERT INTO prayer_topic_comments(topic_id,author_id,request_id,body)
+            SELECT id,?,?,'private comment' FROM prayer_feed_topics WHERE author_id=?""", id, commentKey, other)
+        val commentId = jdbc.queryForObject("SELECT id FROM prayer_topic_comments WHERE request_id=?", Long::class.javaObjectType, commentKey)
         jdbc.update("INSERT INTO auth_login_history (account_id, outcome) VALUES (?, 'SUCCESS')", id)
         val historyId = jdbc.queryForObject("SELECT id FROM auth_login_history WHERE account_id = ?", Long::class.javaObjectType, id)
 
@@ -241,6 +267,9 @@ class SupabaseAuthIntegrationTests {
 
         jdbc.update("UPDATE accounts SET withdrawal_requested_at = UTC_TIMESTAMP(6) - INTERVAL 7 DAY WHERE id = ?", id)
         withdrawalBatch.purgeDueAccounts()
+        assertEquals("탈퇴한 회원입니다", jdbc.queryForObject(
+            "SELECT body FROM prayer_topic_comments WHERE id=? AND author_id IS NULL", String::class.java, commentId))
+        jdbc.update("DELETE FROM accounts WHERE id=?", other)
         Mockito.verify(admin).deleteUser(subject.toString())
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM accounts WHERE id = ?", Int::class.javaObjectType, id))
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM auth_login_history WHERE id = ?", Int::class.javaObjectType, historyId))
