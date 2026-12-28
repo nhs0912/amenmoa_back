@@ -1,12 +1,13 @@
 package com.moa.amenmoa.api.domain.admin.service
 
+import com.moa.amenmoa.api.domain.user.repository.AccountStatisticsRepository
 import com.moa.amenmoa.api.domain.admin.repository.AdminRepository
 import com.moa.amenmoa.api.domain.feed.ApiDiagnostics
 import com.moa.amenmoa.api.domain.feed.ApiIncident
-import com.moa.amenmoa.api.domain.feed.DeleteGroup
 import com.moa.amenmoa.api.domain.feed.DeviceSessions
 import com.moa.amenmoa.api.domain.feed.PrayerFeed
 import com.moa.amenmoa.api.domain.feed.PrayerFeedAccountResolver
+import com.moa.amenmoa.api.domain.group.DeleteGroup
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.springframework.http.HttpStatus
@@ -18,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException
 @Service
 internal class AdminService(
     private val repository: AdminRepository,
+    private val statistics: AccountStatisticsRepository,
     private val accounts: PrayerFeedAccountResolver,
     private val feed: PrayerFeed,
     private val sessions: DeviceSessions,
@@ -81,8 +83,8 @@ internal class AdminService(
         val start = today.minusDays(days - 1L)
         val totals = repository.dailyTotals(start, today)
         return mapOf(
-            "users" to repository.users(),
-            "joined" to repository.joined(today),
+            "users" to statistics.activeCount(),
+            "joined" to statistics.activeCount(today.atStartOfDay().toInstant(ZoneOffset.ofHours(9))),
             "rooms" to repository.rooms(),
             "topics" to repository.topics(),
             "daily" to List(days) { i ->

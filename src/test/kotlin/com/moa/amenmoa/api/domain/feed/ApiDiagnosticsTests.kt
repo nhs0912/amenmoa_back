@@ -1,10 +1,10 @@
 package com.moa.amenmoa.api.domain.feed
 
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import org.junit.jupiter.api.Test
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 
 class ApiDiagnosticsTests {
     @Test

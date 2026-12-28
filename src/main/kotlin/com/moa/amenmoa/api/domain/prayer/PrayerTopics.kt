@@ -1,11 +1,12 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.prayer
 
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.stereotype.Repository
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 
 internal data class FeedPage(val items: List<FeedTopic>, val nextBefore: String?)
 internal data class PrayerParticipant(

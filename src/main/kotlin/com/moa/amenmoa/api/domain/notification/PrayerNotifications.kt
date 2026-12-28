@@ -1,13 +1,16 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.notification
 
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import com.moa.amenmoa.api.domain.feed.PrayerCommunity
+import com.moa.amenmoa.api.domain.prayer.PrayerTopics
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.util.UUID
 
 internal enum class NotificationKind { GROUP_REQUEST, GROUP_APPROVED, GROUP_REJECTED, GROUP_REMOVED, GROUP_INVITE, COMMENT, TAG_COMMENT, TAG_REACTION, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
 

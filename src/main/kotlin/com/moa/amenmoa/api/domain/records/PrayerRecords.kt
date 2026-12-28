@@ -2,17 +2,17 @@ package com.moa.amenmoa.api.domain.records
 
 import com.moa.amenmoa.api.domain.feed.FeedFailure
 import com.moa.amenmoa.api.domain.feed.PrayerActivity
-import com.moa.amenmoa.api.domain.feed.PrayerNotifications
-import com.moa.amenmoa.api.domain.feed.PrayerTopics
+import com.moa.amenmoa.api.domain.notification.PrayerNotifications
+import com.moa.amenmoa.api.domain.prayer.PrayerTopics
+import java.time.DateTimeException
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
-import java.time.DateTimeException
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneOffset
 
 internal data class PrayerRecord(
     val id: String,

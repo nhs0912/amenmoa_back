@@ -1,4 +1,4 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.notification
 
 import java.math.BigInteger
 import java.nio.ByteBuffer

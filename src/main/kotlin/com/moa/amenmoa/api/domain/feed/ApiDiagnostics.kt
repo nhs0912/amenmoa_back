@@ -1,23 +1,23 @@
 package com.moa.amenmoa.api.domain.feed
 
+import com.moa.amenmoa.api.global.security.AUTH_PATH
+import com.moa.amenmoa.api.global.security.SUPABASE_PASSWORD_LOGIN_PATH
 import jakarta.servlet.FilterChain
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import java.time.Instant
 import java.util.Locale
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
-import org.springframework.web.servlet.HandlerInterceptor
-import org.springframework.web.servlet.config.annotation.InterceptorRegistry
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
-import com.moa.amenmoa.api.global.security.AUTH_PATH
-import com.moa.amenmoa.api.global.security.SUPABASE_PASSWORD_LOGIN_PATH
 import java.util.UUID
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.annotation.Order
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.servlet.HandlerInterceptor
 import org.springframework.web.servlet.HandlerMapping
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer
 
 internal data class ApiIncident(
     val id: String,

@@ -2,7 +2,7 @@ package com.moa.amenmoa.api.domain.admin.controller
 
 import com.moa.amenmoa.api.domain.admin.service.AdminService
 import com.moa.amenmoa.api.domain.feed.ApiIncident
-import com.moa.amenmoa.api.domain.feed.DeleteGroup
+import com.moa.amenmoa.api.domain.group.DeleteGroup
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt

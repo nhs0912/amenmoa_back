@@ -1,9 +1,22 @@
 package com.moa.amenmoa.api
 
-import com.moa.amenmoa.api.domain.feed.NotificationWebPush
-import com.moa.amenmoa.api.domain.feed.PrayerMentions
-import com.moa.amenmoa.api.domain.feed.PrayerNotifications
-
+import com.moa.amenmoa.api.domain.notification.NotificationWebPush
+import com.moa.amenmoa.api.domain.notification.PrayerMentions
+import com.moa.amenmoa.api.domain.notification.PrayerNotifications
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.util.HexFormat
+import java.util.UUID
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -11,9 +24,6 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.security.crypto.password.PasswordEncoder
-import java.util.UUID
-import java.security.MessageDigest
-import java.util.HexFormat
 import org.springframework.test.context.ActiveProfiles
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.junit.jupiter.Container
@@ -22,17 +32,6 @@ import org.testcontainers.mysql.MySQLContainer
 import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
-import java.time.Instant
-import java.time.LocalDate
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("local")
@@ -286,6 +285,14 @@ class AuthIntegrationTests {
 		request("PUT", regionPath, 200, mapOf("region" to ""), author)
 		assertTrue(member().path("region").isNull)
 		assertFalse(request("GET", "/admin/users", 200, token = follower).json()[0].has("email"))
+		val dashboard = request("GET", "/admin/dashboard", 200, token = follower).json()
+		val midnight = java.time.LocalDate.now(java.time.ZoneOffset.ofHours(9)).atStartOfDay().minusHours(9)
+		val active = "SELECT COUNT(*) FROM accounts WHERE withdrawal_requested_at IS NULL"
+		assertEquals(jdbc.queryForObject(active, Long::class.java), dashboard.path("users").longValue())
+		assertEquals(
+			jdbc.queryForObject("$active AND created_at >= ?", Long::class.java, midnight),
+			dashboard.path("joined").longValue(),
+		)
 		val incidents = request("GET", "/admin/errors?category=4", 200, token = follower).body()
 		assertTrue(incidents.contains("/api/v1/admin/dashboard"))
 		assertFalse(incidents.contains(follower))

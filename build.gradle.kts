@@ -1,5 +1,6 @@
 plugins {
 	kotlin("jvm") version "2.3.21"
+	kotlin("kapt") version "2.3.21"
 	kotlin("plugin.spring") version "2.3.21"
 	id("org.springframework.boot") version "4.1.2"
 	id("io.spring.dependency-management") version "1.1.7"
@@ -20,6 +21,9 @@ repositories {
 }
 
 dependencies {
+	implementation("io.github.openfeign.querydsl:querydsl-jpa:7.9")
+	kapt("io.github.openfeign.querydsl:querydsl-apt:7.9:jakarta")
+	kapt("jakarta.persistence:jakarta.persistence-api:3.2.0")
 	implementation("org.springframework.boot:spring-boot-starter-actuator")
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa")
 	implementation("org.springframework.boot:spring-boot-starter-data-redis")

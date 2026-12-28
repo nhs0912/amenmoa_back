@@ -1,11 +1,7 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.notification
 
-import org.slf4j.LoggerFactory
-import org.springframework.http.HttpStatus
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.stereotype.Service
-import tools.jackson.databind.json.JsonMapper
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import com.moa.amenmoa.api.domain.feed.PrayerCommunity
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -21,6 +17,12 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
+import org.slf4j.LoggerFactory
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.scheduling.annotation.Scheduled
+import org.springframework.stereotype.Service
+import tools.jackson.databind.json.JsonMapper
 
 internal data class PushRegistration(val endpoint: String, val p256dh: String? = null, val auth: String? = null)
 internal data class PushKeyResponse(val publicKey: String)

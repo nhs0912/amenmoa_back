@@ -1,12 +1,12 @@
 package com.moa.amenmoa.api.domain.auth.exception
 
 import com.moa.amenmoa.api.domain.feed.FeedFailure
-import org.junit.jupiter.api.Test
-import org.springframework.http.HttpStatus
-import org.springframework.web.server.ResponseStatusException
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
 
 class AuthExceptionHandlerTests {
     private val handler = AuthExceptionHandler()

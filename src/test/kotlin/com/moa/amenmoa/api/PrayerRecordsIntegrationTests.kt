@@ -4,6 +4,16 @@ import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
 import com.moa.amenmoa.api.domain.records.PRAYER_RECORDS_PATH
 import com.moa.amenmoa.api.domain.records.PrayerRecord
 import com.moa.amenmoa.api.global.security.AuthProperties
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.UUID
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -21,16 +31,6 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.mysql.MySQLContainer
 import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.json.JsonMapper
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneOffset
-import java.util.UUID
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("local")

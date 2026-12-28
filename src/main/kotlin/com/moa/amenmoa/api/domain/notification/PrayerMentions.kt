@@ -1,16 +1,18 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.notification
 
 import com.moa.amenmoa.api.domain.auth.exception.AccountException
 import com.moa.amenmoa.api.domain.auth.service.normalizeNickname
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import com.moa.amenmoa.api.domain.prayer.PrayerTopics
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
-import java.time.LocalDate
-import java.time.ZoneId
-import java.time.ZoneOffset
 
 internal data class MentionDigestTopic(val topicId: String, val title: String, val participants: Long, val seconds: Long)
 internal data class MentionDigest(val day: String, val topics: List<MentionDigestTopic>)

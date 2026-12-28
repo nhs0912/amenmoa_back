@@ -1,12 +1,14 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.prayer
 
+import com.moa.amenmoa.api.domain.feed.FeedFailure
+import com.moa.amenmoa.api.domain.notification.PrayerNotifications
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.util.UUID
 
 internal data class NewPrayerAnswer(val requestId: UUID, val body: String)
 internal data class EditPrayerAnswer(val body: String)

@@ -1,5 +1,8 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.prayer
 
+import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
+import com.moa.amenmoa.api.domain.feed.PrayerFeed
+import com.moa.amenmoa.api.domain.feed.PrayerFeedAccountResolver
 import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -149,55 +152,11 @@ internal class PrayerFeedController(
     @DeleteMapping("/{id}/bookmark")
     fun removeBookmark(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         interactions.bookmark(accounts.resolve(jwt), id, enabled = false)
-
-    @GetMapping("/{id}/comments")
-    fun comments(
-        @AuthenticationPrincipal jwt: Jwt,
-        @PathVariable id: Long,
-        @RequestParam(required = false) before: Long?,
-        @RequestParam(required = false) answerId: Long?,
-    ) = interactions.comments(accounts.resolve(jwt), id, before, answerId)
-
-    @PostMapping("/{id}/comments")
-    @ResponseStatus(HttpStatus.CREATED)
-    fun comment(
-        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: NewComment,
-        @RequestParam(required = false) answerId: Long?,
-    ) = interactions.addComment(accounts.resolve(jwt), id, request, answerId)
-
-    @PutMapping("/{id}/comments/{commentId}/reaction/{reaction}")
-    fun reactToComment(
-        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
-        @PathVariable commentId: Long, @PathVariable reaction: AnswerReaction,
-    ) = interactions.reactToComment(accounts.resolve(jwt), id, commentId, reaction)
-
-    @PutMapping("/{id}/comments/{commentId}/heart")
-    fun heartComment(
-        @AuthenticationPrincipal jwt: Jwt,
-        @PathVariable id: Long,
-        @PathVariable commentId: Long,
-    ) = interactions.reactToComment(accounts.resolve(jwt), id, commentId, AnswerReaction.HEART)
-
-    @DeleteMapping("/{id}/comments/{commentId}/heart", "/{id}/comments/{commentId}/reaction")
-    fun unheartComment(
-        @AuthenticationPrincipal jwt: Jwt,
-        @PathVariable id: Long,
-        @PathVariable commentId: Long,
-    ) = interactions.reactToComment(accounts.resolve(jwt), id, commentId, null)
-
-    @DeleteMapping("/{id}/comments/{commentId}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun deleteComment(
-        @AuthenticationPrincipal jwt: Jwt,
-        @PathVariable id: Long,
-        @PathVariable commentId: Long,
-    ) = interactions.deleteComment(accounts.resolve(jwt), id, commentId)
 }
 
 internal enum class FeedSource { ALL, FOLLOWING, GROUPS, MINE, SAVED, REPOSTED, LIKED }
 internal enum class TopicVisibility { PRIVATE, FOLLOWERS, FRIENDS, GROUP, PUBLIC }
 internal data class NewReaction(val type: String)
-internal data class NewComment(val requestId: UUID, val body: String, val parentId: Long? = null)
 internal data class NewTopic(
     val requestId: UUID,
     val title: String,

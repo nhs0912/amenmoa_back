@@ -1,13 +1,14 @@
 package com.moa.amenmoa.api.domain.feed
 
-import org.springframework.http.HttpStatus
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Transactional
+import com.moa.amenmoa.api.domain.notification.PrayerNotifications
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
 
 internal data class ActivityGoal(val minutes: Int, val offsetMinutes: Int, val preserveMinutes: Boolean = false)
 internal data class ActivitySharing(val recipients: List<String> = emptyList(), val shareCalendar: Boolean = true)

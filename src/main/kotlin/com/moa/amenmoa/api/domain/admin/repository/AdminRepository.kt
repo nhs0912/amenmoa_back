@@ -69,12 +69,6 @@ internal class AdminRepository(
         ).associate { it["day_key"].toString() to (it["total"] as Number).toLong() }
     }
 
-    fun users() =
-        count("SELECT COUNT(*) FROM accounts WHERE withdrawal_requested_at IS NULL")
-
-    fun joined(today: LocalDate) =
-        count("SELECT COUNT(*) FROM accounts WHERE withdrawal_requested_at IS NULL AND created_at >= ?", today.atStartOfDay().minusHours(9))
-
     fun rooms() =
         count("SELECT COUNT(DISTINCT room_id) FROM prayer_room_presence WHERE expires_at > UTC_TIMESTAMP()")
 

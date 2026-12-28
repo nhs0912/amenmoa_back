@@ -1,14 +1,14 @@
 package com.moa.amenmoa.api.domain.feed
 
-import org.springframework.http.HttpStatus
-import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.stereotype.Service
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Base64
 import java.util.UUID
 import javax.imageio.ImageIO
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Service
 
 internal data class AvatarUpload(val png: String)
 

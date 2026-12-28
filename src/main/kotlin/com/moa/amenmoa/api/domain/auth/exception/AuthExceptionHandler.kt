@@ -1,16 +1,18 @@
 package com.moa.amenmoa.api.domain.auth.exception
 
-import com.moa.amenmoa.api.domain.profile.controller.AccountProfileController
 import com.moa.amenmoa.api.domain.auth.controller.AuthController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseAccountController
 import com.moa.amenmoa.api.domain.auth.controller.SupabasePasswordLoginController
 import com.moa.amenmoa.api.domain.auth.controller.SupabaseSpringPasswordController
+import com.moa.amenmoa.api.domain.comment.CommentController
 import com.moa.amenmoa.api.domain.feed.FeedFailure
 import com.moa.amenmoa.api.domain.feed.PrayerFeedCommunityController
-import com.moa.amenmoa.api.domain.feed.PrayerFeedController
 import com.moa.amenmoa.api.domain.feed.PrayerFeedMemberController
-import com.moa.amenmoa.api.domain.feed.PrayerFeedNotificationController
 import com.moa.amenmoa.api.domain.feed.defaultErrorCode
+import com.moa.amenmoa.api.domain.group.GroupController
+import com.moa.amenmoa.api.domain.notification.PrayerFeedNotificationController
+import com.moa.amenmoa.api.domain.prayer.PrayerFeedController
+import com.moa.amenmoa.api.domain.profile.controller.AccountProfileController
 import com.moa.amenmoa.api.domain.records.PrayerRecordsController
 import com.moa.amenmoa.api.global.response.ErrorResponse
 import org.springframework.dao.QueryTimeoutException
@@ -26,6 +28,8 @@ import org.springframework.web.server.ResponseStatusException
     assignableTypes = [
         AuthController::class,
         PrayerFeedController::class,
+        CommentController::class,
+        GroupController::class,
         PrayerFeedMemberController::class,
         PrayerFeedCommunityController::class,
         PrayerFeedNotificationController::class,

@@ -1,13 +1,13 @@
 package com.moa.amenmoa.api
 
-import com.moa.amenmoa.api.domain.feed.WebPushEncryption
-import org.junit.jupiter.api.Test
+import com.moa.amenmoa.api.domain.notification.WebPushEncryption
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.spec.ECPrivateKeySpec
 import java.util.Base64
 import kotlin.test.assertContentEquals
+import org.junit.jupiter.api.Test
 
 class WebPushEncryptionTests {
     @Test

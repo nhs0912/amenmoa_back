@@ -1,5 +1,8 @@
-package com.moa.amenmoa.api.domain.feed
+package com.moa.amenmoa.api.domain.notification
 
+import com.moa.amenmoa.api.domain.feed.sessionKey
+import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
+import com.moa.amenmoa.api.domain.feed.PrayerFeedAccountResolver
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
