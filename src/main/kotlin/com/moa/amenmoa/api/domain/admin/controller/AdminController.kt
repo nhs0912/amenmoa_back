@@ -40,8 +40,10 @@ internal class AdminController(private val service: AdminService) {
         service.rankings(jwt, metric, days)
 
     @GetMapping("/dashboard")
-    fun dashboard(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "7") days: Int): Map<String, Any> =
-        service.dashboard(jwt, days)
+    fun dashboard(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "7") days: Int,
+                  @RequestParam(required = false) year: Int?,
+                  @RequestParam(required = false) month: Int?): Map<String, Any> =
+        service.dashboard(jwt, days, year, month)
 
     @GetMapping("/{section:users|groups|prayers|logs}")
     fun list(@AuthenticationPrincipal jwt: Jwt, @PathVariable section: String,

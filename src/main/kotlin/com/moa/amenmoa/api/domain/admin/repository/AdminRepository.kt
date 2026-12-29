@@ -69,6 +69,36 @@ internal class AdminRepository(
         )
     }
 
+    fun firstDay(): LocalDate = jdbc.queryForObject(
+        """SELECT MIN(d) FROM (
+             SELECT DATE(MIN(created_at)+INTERVAL 9 HOUR) d FROM accounts
+             UNION ALL SELECT DATE(MIN(created_at)+INTERVAL 9 HOUR) FROM prayer_feed_topics
+             UNION ALL SELECT DATE(MIN(prayed_at)+INTERVAL 9 HOUR) FROM prayer_records WHERE deleted_at IS NULL
+             UNION ALL SELECT DATE(MIN(finished_at)+INTERVAL 9 HOUR) FROM guest_prayer_events
+             UNION ALL SELECT MIN(day_key) FROM growth_counts
+             UNION ALL SELECT MIN(day_key) FROM growth_visits
+             UNION ALL SELECT DATE(MIN(first_seen)+INTERVAL 9 HOUR) FROM growth_guest
+           ) dates""", java.sql.Date::class.java,
+    )!!.toLocalDate()
+
+    fun periodStats(start: LocalDate, end: LocalDate): Map<String, Any> {
+        val since = start.atStartOfDay().minusHours(9)
+        val until = end.plusDays(1).atStartOfDay().minusHours(9)
+        val members = "FROM accounts WHERE withdrawal_requested_at IS NULL AND created_at>=? AND created_at<?"
+        return mapOf(
+            "periodJoined" to count("SELECT COUNT(*) $members", since, until),
+            "periodTopics" to count(
+                "SELECT COUNT(*) FROM prayer_feed_topics WHERE visibility='PUBLIC' AND created_at>=? AND created_at<?",
+                since, until,
+            ),
+            "recentMembers" to jdbc.queryForList(
+                """SELECT CAST(id AS CHAR) AS id, nickname AS label, role AS detail,
+                          DATE_FORMAT(created_at+INTERVAL 9 HOUR,'%Y.%m.%d %H:%i') AS dateText
+                   $members ORDER BY created_at DESC, accounts.id DESC LIMIT 5""", since, until,
+            ),
+        )
+    }
+
     fun dailyTotals(start: LocalDate, today: LocalDate): Map<String, Long> {
         return jdbc.queryForList(
             """SELECT DATE(DATE_ADD(prayed_at, INTERVAL 9 HOUR)) AS day_key, SUM(seconds) AS total

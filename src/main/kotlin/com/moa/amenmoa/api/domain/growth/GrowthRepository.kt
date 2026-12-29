@@ -31,23 +31,30 @@ internal class GrowthRepository(private val db: JdbcTemplate) {
         )
     }
 
-    fun summary(start: LocalDate): Map<String, Long> {
+    fun summary(
+        start: LocalDate,
+        end: LocalDate = LocalDate.now(java.time.ZoneOffset.ofHours(9)),
+        rolling: Boolean = true,
+    ): Map<String, Long> {
         val since = start.atStartOfDay().minusHours(9)
-        fun count(sql: String) = db.queryForObject(sql, Long::class.java, since) ?: 0L
+        val until = end.plusDays(1).atStartOfDay().minusHours(9)
+        val today = LocalDate.now(java.time.ZoneOffset.ofHours(9))
+        val browserSince = maxOf(since, today.minusDays(36).atStartOfDay().minusHours(9))
+        fun count(sql: String, from: java.time.LocalDateTime = since) = db.queryForObject(sql, Long::class.java, from, until) ?: 0L
         val result = db.query(
-            "SELECT event_name,SUM(hits) FROM growth_counts WHERE day_key>=? GROUP BY event_name",
-            { row, _ -> row.getString(1) to row.getLong(2) }, start,
+            "SELECT event_name,SUM(hits) FROM growth_counts WHERE day_key>=? AND day_key<=? GROUP BY event_name",
+            { row, _ -> row.getString(1) to row.getLong(2) }, start, end,
         ).toMap().toMutableMap()
-        result["visitors"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_visits WHERE first_seen>=?")
-        result["conversions"] = count("SELECT COUNT(converted) FROM growth_visits WHERE first_seen>=?")
-        result["convertedBrowsers"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_visits WHERE first_seen>=? AND converted IS NOT NULL")
-        result["guestPeople"] = count("SELECT COUNT(DISTINCT guest) FROM guest_prayer_events WHERE finished_at>=?")
-        result["guestCompleted"] = count("SELECT COUNT(*) FROM guest_prayer_events WHERE finished_at>=?")
-        result["memberCompleted"] = count("SELECT COUNT(*) FROM prayer_records WHERE seconds>0 AND deleted_at IS NULL AND prayed_at>=?")
-        result["guestBrowsers"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_guest WHERE first_seen>=?")
-        result["guestConverted"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_guest WHERE first_seen>=? AND converted IS NOT NULL")
+        result["visitors"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_visits WHERE first_seen>=? AND first_seen<?", browserSince)
+        result["conversions"] = count("SELECT COUNT(converted) FROM growth_visits WHERE first_seen>=? AND first_seen<?", browserSince)
+        result["convertedBrowsers"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_visits WHERE first_seen>=? AND first_seen<? AND converted IS NOT NULL", browserSince)
+        result["guestPeople"] = count("SELECT COUNT(DISTINCT guest) FROM guest_prayer_events WHERE finished_at>=? AND finished_at<?")
+        result["guestCompleted"] = count("SELECT COUNT(*) FROM guest_prayer_events WHERE finished_at>=? AND finished_at<?")
+        result["memberCompleted"] = count("SELECT COUNT(*) FROM prayer_records WHERE seconds>0 AND deleted_at IS NULL AND prayed_at>=? AND prayed_at<?")
+        result["guestBrowsers"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_guest WHERE first_seen>=? AND first_seen<?", browserSince)
+        result["guestConverted"] = count("SELECT COUNT(DISTINCT visitor) FROM growth_guest WHERE first_seen>=? AND first_seen<? AND converted IS NOT NULL", browserSince)
         // Complete KST signup days only. Observe local days 1 through 7 inclusive.
-        val cohortEnd = LocalDate.now(java.time.ZoneOffset.ofHours(9)).atStartOfDay().minusHours(9).minusDays(7)
+        val cohortEnd = minOf(until, today.minusDays(7).atStartOfDay().minusHours(9))
         db.query(
             """SELECT COUNT(*), COALESCE(SUM(
                  EXISTS (SELECT 1 FROM auth_login_history h WHERE h.account_id=a.id AND h.outcome='SUCCESS'
@@ -60,7 +67,7 @@ internal class GrowthRepository(private val db: JdbcTemplate) {
             { row, _ ->
                 result["eligible"] = row.getLong(1)
                 result["returned"] = row.getLong(2)
-            }, since.minusDays(7), cohortEnd,
+            }, if (rolling) since.minusDays(7) else since, cohortEnd,
         )
         return result
     }

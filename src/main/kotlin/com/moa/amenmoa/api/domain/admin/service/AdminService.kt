@@ -92,22 +92,42 @@ internal class AdminService(
         return repository.rankings(metric, start, today)
     }
 
-    fun dashboard(jwt: Jwt, days: Int): Map<String, Any> {
+    fun dashboard(jwt: Jwt, days: Int, year: Int? = null, month: Int? = null): Map<String, Any> {
         admin(jwt)
-        if (days !in listOf(7, 30)) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         val today = LocalDate.now(ZoneOffset.ofHours(9))
-        val start = today.minusDays(days - 1L)
-        val totals = repository.dailyTotals(start, today)
-        return mapOf(
-            "growth" to growth.summary(start),
+        if (days !in listOf(0, 7, 30, 60) || (year != null && year !in 1970..today.year) ||
+            (month != null && (year == null || month !in 1..12))) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        }
+        val first = minOf(repository.firstDay(), today)
+        val start = when {
+            year != null -> LocalDate.of(year, month ?: 1, 1)
+            days == 0 -> first
+            else -> today.minusDays(days - 1L)
+        }
+        if (start > today) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val end = when {
+            year == null -> today
+            month == null -> minOf(today, start.plusYears(1).minusDays(1))
+            else -> minOf(today, start.plusMonths(1).minusDays(1))
+        }
+        val monthly = month == null && (year != null || days == 0)
+        fun bucket(date: LocalDate) = if (monthly) date.withDayOfMonth(1) else date
+        val totals = repository.dailyTotals(start, end).entries
+            .groupingBy { bucket(LocalDate.parse(it.key)) }.fold(0L) { sum, entry -> sum + entry.value }
+        val dates = generateSequence(bucket(start)) { if (monthly) it.plusMonths(1) else it.plusDays(1) }
+        return repository.periodStats(start, end) + mapOf(
+            "firstYear" to first.year, "today" to today.toString(),
+            "start" to start.toString(), "end" to end.toString(),
+            "browserStart" to maxOf(start, today.minusDays(36)).toString(),
+            "growth" to growth.summary(start, end, year == null && days != 0),
             "users" to statistics.activeCount(),
             "joined" to statistics.activeCount(today.atStartOfDay().toInstant(ZoneOffset.ofHours(9))),
             "rooms" to repository.rooms(),
             "topics" to repository.topics(),
-            "daily" to List(days) { i ->
-                val date = start.plusDays(i.toLong()).toString()
-                mapOf("date" to date, "seconds" to (totals[date] ?: 0L))
-            },
+            "daily" to dates.takeWhile { it <= end }.map {
+                mapOf("date" to it.toString().take(if (monthly) 7 else 10), "seconds" to (totals[it] ?: 0L))
+            }.toList(),
         )
     }
 
