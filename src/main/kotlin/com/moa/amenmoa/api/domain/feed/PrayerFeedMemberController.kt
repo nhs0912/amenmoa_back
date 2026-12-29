@@ -1,6 +1,5 @@
 package com.moa.amenmoa.api.domain.feed
 
-import java.time.Duration
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -77,18 +76,27 @@ internal class PrayerFeedMemberController(
         @RequestParam(required = false) before: Long?,
     ) = feed.memberTopics(accounts.resolve(jwt), id, before)
 
-    @GetMapping("/members/{id}/avatar", produces = [MediaType.IMAGE_PNG_VALUE])
+    @GetMapping("/members/{id}/avatar")
     fun avatar(
         @AuthenticationPrincipal jwt: Jwt,
         @PathVariable id: Long,
         @RequestParam version: String,
+        @RequestParam(defaultValue = "SMALL") size: AvatarSize,
     ): ResponseEntity<ByteArray> {
         feed.member(accounts.resolve(jwt), id)
+        val bytes = avatars.read(id, version, size)
         return ResponseEntity.ok()
-            .contentType(MediaType.IMAGE_PNG)
-            .cacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate())
-            .body(avatars.read(id, version))
+            .contentType(if (bytes.firstOrNull() == 0x89.toByte()) MediaType.IMAGE_PNG else MediaType.IMAGE_JPEG)
+            .cacheControl(CacheControl.noStore())
+            .body(bytes)
     }
+
+    @PutMapping("/members/me/avatar/photo", consumes = [MediaType.IMAGE_PNG_VALUE])
+    fun uploadPhoto(@AuthenticationPrincipal jwt: Jwt, input: java.io.InputStream) =
+        accounts.resolve(jwt).let {
+            avatars.upload(it, input)
+            feed.member(it, it)
+        }
 
     @PutMapping("/members/me/avatar")
     fun updateAvatar(@AuthenticationPrincipal jwt: Jwt, @RequestBody request: AvatarUpload) =

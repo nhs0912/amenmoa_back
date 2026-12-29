@@ -21,6 +21,8 @@ repositories {
 }
 
 dependencies {
+	implementation("software.amazon.awssdk:s3:2.31.68")
+	implementation("software.amazon.awssdk:url-connection-client:2.31.68")
 	implementation("io.github.openfeign.querydsl:querydsl-jpa:7.9")
 	kapt("io.github.openfeign.querydsl:querydsl-apt:7.9:jakarta")
 	kapt("jakarta.persistence:jakarta.persistence-api:3.2.0")
