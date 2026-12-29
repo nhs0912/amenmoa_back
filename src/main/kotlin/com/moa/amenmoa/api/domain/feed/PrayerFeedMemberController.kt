@@ -83,7 +83,7 @@ internal class PrayerFeedMemberController(
         @PathVariable id: Long,
         @RequestParam version: String,
     ): ResponseEntity<ByteArray> {
-        accounts.resolve(jwt)
+        feed.member(accounts.resolve(jwt), id)
         return ResponseEntity.ok()
             .contentType(MediaType.IMAGE_PNG)
             .cacheControl(CacheControl.maxAge(Duration.ofMinutes(15)).cachePrivate())

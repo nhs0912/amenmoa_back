@@ -1,5 +1,6 @@
 package com.moa.amenmoa.api.domain.prayer
 
+import com.moa.amenmoa.api.domain.notification.PrayerMentions
 import com.moa.amenmoa.api.domain.feed.FeedFailure
 import com.moa.amenmoa.api.domain.notification.PrayerNotifications
 import java.time.LocalDateTime
@@ -29,9 +30,9 @@ internal class PrayerAnswers(
         topics.requireVisible(account, topic)
         return jdbc.query(
             """SELECT a.id, a.body, a.created_at,
-                  (SELECT COUNT(*) FROM prayer_topic_comments c WHERE c.answer_id = a.id) AS comment_count,
+                  (SELECT COUNT(*) FROM prayer_topic_comments c WHERE c.answer_id = a.id AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=c.author_id)) AS comment_count,
                   (SELECT reaction FROM prayer_answer_reactions r WHERE r.answer_id = a.id AND r.account_id = ?) AS mine,
-                  ${AnswerReaction.entries.joinToString { "(SELECT COUNT(*) FROM prayer_answer_reactions r WHERE r.answer_id = a.id AND r.reaction = '${it.name}') AS count_${it.name}" }}
+                  ${AnswerReaction.entries.joinToString { "(SELECT COUNT(*) FROM prayer_answer_reactions r WHERE r.answer_id = a.id AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=r.account_id) AND r.reaction = '${it.name}') AS count_${it.name}" }}
                FROM prayer_topic_answers a
                WHERE topic_id = ? AND id < ? AND (? IS NULL OR id = ?)
                ORDER BY id DESC LIMIT 20""",
@@ -50,6 +51,7 @@ internal class PrayerAnswers(
         topics.requireVisible(account, topic)
         val text = body.trim()
         if (text.length !in 1..2000) throw FeedFailure(HttpStatus.BAD_REQUEST, "기도 응답은 1~2000자로 작성해 주세요.")
+        PrayerMentions.allowedKeys(jdbc, account, sequenceOf(text))
         val updated = jdbc.update(
             "UPDATE prayer_topic_answers a JOIN prayer_feed_topics t ON t.id = a.topic_id SET a.body = ? WHERE t.id = ? AND a.id = ? AND t.author_id = ?",
             text, topic, answer, account,
@@ -85,6 +87,7 @@ internal class PrayerAnswers(
             { row, _ -> row.getLong(1) }, topic,
         ).firstOrNull()
         if (owner != account) throw FeedFailure(HttpStatus.NOT_FOUND, "기도제목을 찾을 수 없어요.")
+        PrayerMentions.allowedKeys(jdbc, account, sequenceOf(body))
         val key = request.requestId.toString()
         val existing = jdbc.query(
             "SELECT id FROM prayer_topic_answers WHERE topic_id = ? AND request_id = ?",

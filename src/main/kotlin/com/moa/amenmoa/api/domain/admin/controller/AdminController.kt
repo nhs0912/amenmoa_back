@@ -12,6 +12,16 @@ import org.springframework.web.bind.annotation.*
 @RequestMapping("/api/v1/admin")
 internal class AdminController(private val service: AdminService) {
 
+    @GetMapping("/reports")
+    fun reports(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "0") page: Int,
+                @RequestParam(defaultValue = "all") filter: String) = service.reports(jwt, page, filter)
+
+    @PostMapping("/reports/{id}/review")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun review(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
+               @RequestBody request: com.moa.amenmoa.api.domain.admin.service.ReportReview) =
+        service.review(jwt, id, request)
+
     @PostMapping("/users/{id}/status")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun changeStatus(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,

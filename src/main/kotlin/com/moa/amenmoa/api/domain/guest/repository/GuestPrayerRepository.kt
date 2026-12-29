@@ -12,7 +12,7 @@ internal class GuestPrayerRepository(private val jdbc: JdbcTemplate) {
     fun topic(token: String, lock: Boolean): GuestTopic? {
         val sql = """
             SELECT t.id, t.title, t.body FROM prayer_feed_topics t JOIN visible_accounts a ON a.id = t.author_id
-            WHERE t.share_token = ? AND t.visibility <> 'GROUP' AND t.shared_until > UTC_TIMESTAMP(6) AND a.withdrawal_requested_at IS NULL
+            WHERE t.reported_at IS NULL AND t.share_token = ? AND t.visibility <> 'GROUP' AND t.shared_until > UTC_TIMESTAMP(6) AND a.withdrawal_requested_at IS NULL
         """.trimIndent()
         return jdbc.query(sql + if (lock) " FOR SHARE" else "", { row, _ ->
             GuestTopic(row.getLong("id"), row.getString("title"), row.getString("body").toString())

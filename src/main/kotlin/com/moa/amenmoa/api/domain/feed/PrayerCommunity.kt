@@ -94,7 +94,7 @@ internal class PrayerCommunity(
         SELECT g.id, g.name, a.nickname
         FROM prayer_group_invitations i
         JOIN prayer_groups g ON g.id = i.group_id
-        JOIN visible_accounts a ON a.id = g.owner_id
+        JOIN visible_accounts a ON a.id = g.owner_id AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$viewer AND bp.other_id=a.id)
         WHERE i.account_id = ? AND i.decision IS NULL AND (? IS NULL OR i.group_id = ?)
           AND NOT EXISTS (SELECT 1 FROM prayer_group_members m WHERE m.group_id = g.id AND m.account_id = i.account_id)
         ORDER BY i.created_at DESC, g.id DESC LIMIT 50
@@ -147,7 +147,7 @@ internal class PrayerCommunity(
     fun rooms(viewer: Long): List<PrayerRoom> = jdbc.query(
         "$roomSelect WHERE $roomAccess AND (r.owner_id = ? OR r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) " +
             "ORDER BY active_count DESC, r.id DESC LIMIT 100",
-        roomMapper, viewer, viewer, viewer, viewer, viewer,
+        roomMapper, viewer, viewer, viewer, viewer, viewer, viewer,
     )
 
     @Transactional
@@ -184,7 +184,7 @@ internal class PrayerCommunity(
         ) == 1
         if (!owned) unavailableRoom()
         val guests = jdbc.query(
-            "SELECT a.id, a.nickname FROM prayer_room_guests p JOIN visible_accounts a ON a.id = p.account_id WHERE p.room_id = ?",
+            "SELECT a.id, a.nickname FROM prayer_room_guests p JOIN visible_accounts a ON a.id = p.account_id WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$viewer AND bp.other_id=a.id) AND p.room_id = ?",
             { row, _ -> row.getString("id") to row.getString("nickname") }, room,
         ).toMap()
         val groups = jdbc.query(
@@ -237,7 +237,7 @@ internal class PrayerCommunity(
     }
 
     fun roomDetails(viewer: Long, id: Long): PrayerRoom =
-        jdbc.query("$roomSelect WHERE r.id = ? AND $roomAccess", roomMapper, viewer, id, viewer, viewer, viewer)
+        jdbc.query("$roomSelect WHERE r.id = ? AND $roomAccess", roomMapper, viewer, id, viewer, viewer, viewer, viewer)
             .firstOrNull() ?: unavailableRoom()
 
     private fun roomById(viewer: Long, id: Long): PrayerRoom =
@@ -251,6 +251,9 @@ internal class PrayerCommunity(
         val guests = request.guestIds.toSortedSet() - viewer
         if (groups.size > 20 || guests.size > 50) invalid("모임은 최대 20개, 친구는 최대 50명까지 추가할 수 있어요.")
         for (group in groups) if (!member(viewer, group, lock = true)) unavailableGroup()
+        if (guests.any { jdbc.queryForList(
+                "SELECT 1 FROM blocked_pairs WHERE viewer_id=? AND other_id=?", viewer, it,
+            ).isNotEmpty() }) unavailableRoom()
         val end = request.endsAt
         val start = request.startsAt
         if (end != null && ((!editing && !end.isAfter(Instant.now())) || (start != null && !end.isAfter(start)))) {
@@ -274,7 +277,7 @@ internal class PrayerCommunity(
     fun updatePresence(viewer: Long, room: Long, session: UUID) {
         val available = jdbc.query(
             "SELECT r.id FROM prayer_rooms r WHERE r.id = ? AND $roomAccess AND $roomOpen FOR SHARE",
-            { row, _ -> row.getLong(1) }, room, viewer, viewer, viewer,
+            { row, _ -> row.getLong(1) }, room, viewer, viewer, viewer, viewer,
         ).isNotEmpty()
         if (!available) throw FeedFailure(HttpStatus.NOT_FOUND, "참여할 수 있는 기도방이 아니에요.")
         jdbc.update(
@@ -299,7 +302,7 @@ internal class PrayerCommunity(
             SELECT DISTINCT a.id, a.nickname, a.name
             FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
             JOIN prayer_rooms r ON r.id = p.room_id
-            WHERE r.id = ? AND $activePresence ORDER BY a.nickname, a.id LIMIT 100
+            WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$viewer AND bp.other_id=a.id) AND r.id = ? AND $activePresence ORDER BY a.nickname, a.id LIMIT 100
             """.trimIndent(), { row, _ ->
                 LiveRoomMember(row.getString(1), row.getString(2), row.getString(3), row.getLong(1) == viewer)
             }, room,
@@ -363,9 +366,9 @@ internal class PrayerCommunity(
         private val roomAccess = roomAccessFor("?")
 
         fun roomAccessFor(account: String) = """
-            EXISTS (SELECT 1 FROM visible_accounts owner_account WHERE owner_account.id=r.owner_id)
+            EXISTS (SELECT 1 FROM visible_accounts owner_account WHERE owner_account.id=r.owner_id) AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=r.owner_id)
             AND (NOT r.restricted OR r.owner_id = $account
-                OR EXISTS (SELECT 1 FROM prayer_room_guests p WHERE p.room_id = r.id AND p.account_id = $account)
+                OR EXISTS (SELECT 1 FROM prayer_room_guests invited WHERE invited.room_id = r.id AND invited.account_id = $account)
                 OR EXISTS (SELECT 1 FROM prayer_room_groups g JOIN prayer_group_members m ON m.group_id = g.group_id
                            WHERE g.room_id = r.id AND m.account_id = $account))
         """

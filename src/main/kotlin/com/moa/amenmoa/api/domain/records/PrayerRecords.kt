@@ -35,7 +35,8 @@ internal class PrayerRecords(
 ) {
     fun list(account: Long): List<PrayerRecord> = jdbc.query(
         """
-        SELECT r.entry_id, r.title, r.seconds, r.prayed_at, r.note, r.kind, r.started_at,
+        SELECT r.entry_id, CASE WHEN r.topic_id IS NOT NULL AND t.id IS NULL THEN '기도'
+            WHEN t.reported_at IS NOT NULL THEN '신고 처리된 기도문입니다' ELSE r.title END AS title, r.seconds, r.prayed_at, r.note, r.kind, r.started_at,
             t.id AS topic_id, a.nickname AS topic_author
         FROM prayer_records r
         LEFT JOIN prayer_feed_topics t ON t.id = r.topic_id AND (${PrayerTopics.accessFor("r.account_id")})

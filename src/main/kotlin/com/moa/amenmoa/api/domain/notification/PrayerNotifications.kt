@@ -214,7 +214,7 @@ internal class PrayerNotifications(
         JOIN visible_accounts a ON a.id = m.account_id AND a.withdrawal_requested_at IS NULL
         JOIN prayer_topic_tags tag ON tag.topic_id = t.id AND tag.tag_key = CONCAT('@', a.nickname_key)
         LEFT JOIN prayer_notification_preferences p ON p.account_id = a.id
-        WHERE m.topic_id = ? AND m.account_id <> ? AND COALESCE(p.mentions, TRUE)
+        WHERE m.topic_id = ? AND m.account_id <> ? AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=m.account_id AND bp.other_id=$actor) AND COALESCE(p.mentions, TRUE)
           AND (${PrayerTopics.accessFor("m.account_id")})
         """.trimIndent(), { row, _ -> row.getLong(1) }, topic, actor,
     )
@@ -506,7 +506,7 @@ internal class PrayerNotifications(
         const val visibleTargets = """
             LEFT JOIN prayer_goal_events goal_event ON goal_event.id = n.goal_event_id
             LEFT JOIN visible_accounts goal_actor ON goal_actor.id = goal_event.account_id AND goal_actor.withdrawal_requested_at IS NULL
-            LEFT JOIN prayer_feed_topics t ON t.id = n.topic_id
+            LEFT JOIN prayer_feed_topics t ON t.id = n.topic_id AND t.reported_at IS NULL AND NOT EXISTS (SELECT 1 FROM hidden_topics ht WHERE ht.topic_id=t.id AND ht.viewer_id=n.account_id)
             LEFT JOIN prayer_groups g ON g.id = n.group_id
             LEFT JOIN prayer_rooms r ON r.id = n.room_id
             LEFT JOIN visible_accounts room_inviter ON room_inviter.id = n.room_inviter_id AND room_inviter.withdrawal_requested_at IS NULL
@@ -521,10 +521,14 @@ internal class PrayerNotifications(
         """
         val visible = """
             (g.id IS NOT NULL AND (n.kind <> 'GROUP_REQUEST' OR g.owner_id = n.account_id))
-            OR (t.id IS NOT NULL AND (${PrayerTopics.accessFor("n.account_id")})
+            OR (t.id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=n.account_id AND
+                    (bp.other_id IN (heart_actor.id,timer_actor.id,finish_actor.id)
+                     OR EXISTS (SELECT 1 FROM prayer_topic_comments cm WHERE cm.id=n.comment_id AND cm.author_id=bp.other_id)))
+                AND (${PrayerTopics.accessFor("n.account_id")})
                 AND (n.kind NOT IN ('TOPIC_HEART', 'TAG_REACTION') OR heart_actor.nickname IS NOT NULL)
                 AND (n.kind <> 'TOPIC_TIMER_FINISH' OR finish_actor.nickname IS NOT NULL))
-            OR (r.id IS NOT NULL AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
+            OR (r.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=n.account_id AND bp.other_id=room_inviter.id) AND (${PrayerCommunity.roomAccessFor("n.account_id")}))
             OR dg.id IS NOT NULL
             OR (goal_actor.id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM prayer_goal_recipients gr JOIN prayer_follows gf

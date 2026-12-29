@@ -1,5 +1,6 @@
 package com.moa.amenmoa.api.domain.comment
 
+import com.moa.amenmoa.api.domain.notification.PrayerMentions
 import com.moa.amenmoa.api.domain.feed.FeedFailure
 import com.moa.amenmoa.api.domain.notification.PrayerNotifications
 import com.moa.amenmoa.api.domain.prayer.AnswerReaction
@@ -44,8 +45,8 @@ internal class CommentService(
         answerId?.let { topics.requireAnswer(id, it) }
         val rows = jdbc.query(
             """
-            $commentSelect
-            WHERE c.topic_id = ? AND c.answer_id <=> ? AND c.id < ? AND (c.author_id IS NULL OR c.author_id IN (SELECT id FROM visible_accounts)) ORDER BY c.id DESC LIMIT ?
+            ${commentSelect(account)}
+            WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=c.author_id) AND c.topic_id = ? AND c.answer_id <=> ? AND c.id < ? AND (c.author_id IS NULL OR c.author_id IN (SELECT id FROM visible_accounts)) ORDER BY c.id DESC LIMIT ?
             """.trimIndent(),
             commentMapper(account), account, id, answerId, before ?: Long.MAX_VALUE, pageSize + 1,
         )
@@ -61,9 +62,10 @@ internal class CommentService(
         if (body.codePointCount(0, body.length) !in 1..1000) {
             throw FeedFailure(HttpStatus.BAD_REQUEST, "댓글은 1~1000자로 입력해 주세요.")
         }
+        PrayerMentions.allowedKeys(jdbc, account, sequenceOf(body))
         val key = request.requestId.toString()
         val existing = jdbc.query(
-            "$commentSelect WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
+            "${commentSelect(account)} WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
             commentMapper(account), account, id, account, key,
         ).firstOrNull()
         if (existing != null) {
@@ -72,7 +74,7 @@ internal class CommentService(
         }
         request.parentId?.let { parent ->
             val valid = jdbc.query(
-                "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND author_id IN (SELECT id FROM visible_accounts) AND answer_id <=> ? AND parent_id IS NULL FOR SHARE",
+                "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=prayer_topic_comments.author_id) AND author_id IN (SELECT id FROM visible_accounts) AND answer_id <=> ? AND parent_id IS NULL FOR SHARE",
                 { _, _ -> true }, parent, id, answerId,
             ).isNotEmpty()
             if (!valid) throw FeedFailure(HttpStatus.NOT_FOUND, "답글을 달 댓글을 찾을 수 없어요.")
@@ -85,7 +87,7 @@ internal class CommentService(
             id, account, key, body, request.parentId, answerId,
         )
         val saved = jdbc.query(
-            "$commentSelect WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
+            "${commentSelect(account)} WHERE c.topic_id = ? AND c.author_id = ? AND c.request_id = ?",
             commentMapper(account), account, id, account, key,
         ).single()
         if (saved.answerId != answerId?.toString()) throw FeedFailure(HttpStatus.CONFLICT, "이미 사용한 요청이에요.")
@@ -107,7 +109,7 @@ internal class CommentService(
     fun reactToComment(account: Long, topic: Long, comment: Long, reaction: AnswerReaction?): FeedComment {
         topics.requireVisible(account, topic)
         val exists = jdbc.query(
-            "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND author_id IN (SELECT id FROM visible_accounts) FOR SHARE",
+            "SELECT id FROM prayer_topic_comments WHERE id = ? AND topic_id = ? AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=prayer_topic_comments.author_id) AND author_id IN (SELECT id FROM visible_accounts) FOR SHARE",
             { _, _ -> true }, comment, topic,
         ).isNotEmpty()
         if (!exists) throw FeedFailure(HttpStatus.NOT_FOUND, "댓글을 찾을 수 없어요.")
@@ -123,20 +125,20 @@ internal class CommentService(
             jdbc.update("DELETE FROM prayer_topic_comment_hearts WHERE comment_id = ? AND account_id = ?", comment, account)
         }
         return jdbc.query(
-            "$commentSelect WHERE c.id = ?", commentMapper(account), account, comment,
+            "${commentSelect(account)} WHERE c.id = ?", commentMapper(account), account, comment,
         ).single()
     }
 
     private companion object {
         const val pageSize = 20
-        val commentSelect = """
+        fun commentSelect(account: Long) = """
             SELECT c.id, a.id AS author_id, IF(a.id IS NULL,'탈퇴한 회원입니다',c.body) AS body,
                 c.created_at, COALESCE(a.nickname,'탈퇴한 회원') AS nickname, a.name, a.avatar_version,
-                c.answer_id, c.parent_id, pa.nickname AS parent_author,
-                ${AnswerReaction.entries.joinToString { "(SELECT COUNT(*) FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.reaction_code = '${it.name}') AS count_${it.name}" }},
+                c.answer_id, pc.id AS parent_id, pa.nickname AS parent_author,
+                ${AnswerReaction.entries.joinToString { "(SELECT COUNT(*) FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=h.account_id) AND h.reaction_code = '${it.name}') AS count_${it.name}" }},
                 (SELECT reaction_code FROM prayer_topic_comment_hearts h WHERE h.comment_id = c.id AND h.account_id = ?) AS my_reaction
             FROM prayer_topic_comments c LEFT JOIN visible_accounts a ON a.id = c.author_id AND a.withdrawal_requested_at IS NULL
-            LEFT JOIN prayer_topic_comments pc ON pc.id = c.parent_id
+            LEFT JOIN prayer_topic_comments pc ON pc.id = c.parent_id AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$account AND bp.other_id=pc.author_id)
             LEFT JOIN visible_accounts pa ON pa.id = pc.author_id AND pa.withdrawal_requested_at IS NULL
         """
 

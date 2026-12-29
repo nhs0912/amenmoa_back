@@ -166,7 +166,7 @@ internal class PrayerActivity(private val jdbc: JdbcTemplate, private val notifi
             LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
             JOIN prayer_follows outgoing ON outgoing.followed_id = a.id AND outgoing.follower_id = ?
             JOIN prayer_follows incoming ON incoming.follower_id = a.id AND incoming.followed_id = outgoing.follower_id
-            WHERE a.id = ? AND a.withdrawal_requested_at IS NULL AND COALESCE(s.share_calendar, TRUE)
+            WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$viewer AND bp.other_id=a.id) AND a.id = ? AND a.withdrawal_requested_at IS NULL AND COALESCE(s.share_calendar, TRUE)
             """.trimIndent(), { row, _ -> row.getInt(1) to row.getInt(2) }, viewer, member,
         ).firstOrNull() ?: throw FeedFailure(HttpStatus.NOT_FOUND, "공유된 기도 캘린더가 없어요.")
         val today = LocalDate.now(ZoneOffset.ofTotalSeconds(minutes * 60))

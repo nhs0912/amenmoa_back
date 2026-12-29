@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.server.ResponseStatusException
 
+internal data class ReportReview(val version: Long, val hide: Boolean)
+
 internal enum class MemberStatus { ACTIVE, INACTIVE, LOCKED }
 internal data class StatusChange(val previous: MemberStatus, val status: MemberStatus)
 
@@ -34,6 +36,21 @@ internal class AdminService(
         if (repository.adminCount(id) != 1L)
             throw ResponseStatusException(HttpStatus.FORBIDDEN)
         return id
+    }
+
+    fun reports(jwt: Jwt, page: Int, filter: String): List<Map<String, Any?>> {
+        admin(jwt)
+        if (page !in 0..1000000 || filter !in setOf("all", "pending", "hidden", "resolved", "reporters"))
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        return repository.reports(page, filter)
+    }
+
+    @Transactional
+    fun review(jwt: Jwt, id: Long, request: ReportReview) {
+        val actor = admin(jwt)
+        if (!repository.review(id, request.version, request.hide))
+            throw ResponseStatusException(HttpStatus.CONFLICT)
+        repository.audit(actor, if (request.hide) "report_hide" else "report_clear", id)
     }
 
     @Transactional

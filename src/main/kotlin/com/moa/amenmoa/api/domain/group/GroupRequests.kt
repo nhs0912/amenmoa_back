@@ -29,7 +29,7 @@ internal class GroupRequests(
             SELECT r.id, r.group_id, g.name, a.nickname, r.status, r.updated_at
             FROM prayer_group_requests r JOIN prayer_groups g ON g.id = r.group_id
             JOIN visible_accounts a ON a.id = r.account_id AND a.withdrawal_requested_at IS NULL
-            WHERE $scope
+            WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=g.owner_id AND bp.other_id=r.account_id) AND $scope
             ORDER BY (r.status = 'PENDING') DESC, r.updated_at DESC, r.id DESC
             """.trimIndent(),
             { row, _ ->
@@ -51,6 +51,7 @@ internal class GroupRequests(
     @Transactional
     fun submit(account: Long, group: Long) {
         val owner = lock(group)
+        if (jdbc.queryForList("SELECT 1 FROM blocked_pairs WHERE viewer_id=? AND other_id=?", account, owner).isNotEmpty()) missing()
         if (owner == account || jdbc.query(
                 "SELECT account_id FROM prayer_group_members WHERE group_id = ? AND account_id = ? FOR SHARE",
                 { _, _ -> true }, group, account,

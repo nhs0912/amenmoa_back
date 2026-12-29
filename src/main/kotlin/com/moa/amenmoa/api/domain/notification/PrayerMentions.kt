@@ -26,15 +26,7 @@ internal class PrayerMentions(
 ) {
     // Called within the post transaction, after audience and tags have been saved.
     fun sync(author: Long, topic: Long, title: String, body: String, tags: Collection<String>) {
-        val keys = (sequenceOf(title, body) + tags.asSequence()).flatMap { text ->
-            mention.findAll(text).mapNotNull { match ->
-                try {
-                    normalizeNickname(match.groupValues[1]).key
-                } catch (_: AccountException) {
-                    null
-                }
-            }
-        }.toSet()
+        val keys = allowedKeys(jdbc, author, sequenceOf(title, body) + tags.asSequence())
         val recipients = if (keys.isEmpty()) emptySet() else namedJdbc.query(
             """
             SELECT a.id FROM visible_accounts a JOIN prayer_feed_topics t ON t.id = :topic
@@ -118,7 +110,7 @@ internal class PrayerMentions(
             JOIN prayer_mention_digests d ON d.id = i.digest_id
             JOIN prayer_feed_topics t ON t.id = i.topic_id
             JOIN prayer_topic_mentions m ON m.topic_id = t.id AND m.account_id = d.account_id
-            WHERE d.id = ? AND d.account_id = ? AND (${PrayerTopics.accessFor("d.account_id")})
+            WHERE t.reported_at IS NULL AND d.id = ? AND d.account_id = ? AND (${PrayerTopics.accessFor("d.account_id")})
             ORDER BY t.id DESC
             """.trimIndent(),
             { row, _ -> MentionDigestTopic(row.getString(1), row.getString(2), row.getLong(3), row.getLong(4)) },
@@ -126,7 +118,25 @@ internal class PrayerMentions(
         ))
     }
 
-    private companion object {
+    companion object {
+        fun allowedKeys(jdbc: JdbcTemplate, author: Long, texts: Sequence<String>): Set<String> {
+            val keys = texts.flatMap { text ->
+                mention.findAll(text).mapNotNull { match ->
+                    try {
+                        normalizeNickname(match.groupValues[1]).key
+                    } catch (_: AccountException) {
+                        null
+                    }
+                }
+            }.toSet()
+            if (keys.isNotEmpty() && NamedParameterJdbcTemplate(jdbc).queryForObject(
+                    """SELECT COUNT(*) FROM blocked_pairs b JOIN accounts a ON a.id=b.other_id
+                       WHERE b.viewer_id=:author AND a.nickname_key IN (:keys)""",
+                    mapOf("author" to author, "keys" to keys), Long::class.java,
+                ) != 0L) throw FeedFailure(HttpStatus.BAD_REQUEST, "태그할 수 없는 사용자가 있어요.")
+            return keys
+        }
+
         val seoul: ZoneId = ZoneId.of("Asia/Seoul")
         // Keep @ inside an email address from becoming a mention and exclude trailing sentence punctuation.
         val mention = Regex("""(?<![\p{L}\p{M}\p{N}_.@%+\-])@([\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*)""")

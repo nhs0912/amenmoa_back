@@ -87,6 +87,7 @@ internal class PrayerFeed(
     fun externalShare(account: Long, id: Long, enable: Boolean): Map<String, String> {
         topics.requireOwner(account, id)
         if (enable) {
+            if (topics.byId(account, id).reported) invalid("신고 처리된 기도문입니다")
             if (jdbc.queryForObject("SELECT visibility FROM prayer_feed_topics WHERE id = ?", String::class.java, id) == "GROUP") {
                 invalid("모임 기도제목은 모임 멤버만 볼 수 있어요.")
             }
@@ -221,6 +222,7 @@ internal class PrayerFeed(
             val recipients = (recipientIds ?: emptyList()).filter { it > 0 && it != account }.toSortedSet()
             if (recipients.isEmpty()) invalid("공개할 친구를 1명 이상 선택해 주세요.")
             if (recipients.size > 50) invalid("공개할 친구는 최대 50명까지 선택할 수 있어요.")
+            recipients.forEach { member(account, it) }
             return recipients
         }
         return emptySet()
@@ -259,7 +261,7 @@ internal class PrayerFeed(
     fun following(account: Long): List<FollowedPerson> = jdbc.query(
         """
         SELECT a.id, a.nickname FROM prayer_follows f JOIN visible_accounts a ON a.id = f.followed_id
-        WHERE f.follower_id = ? ORDER BY a.nickname, a.id
+        WHERE f.follower_id = ? AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=f.follower_id AND bp.other_id=a.id) ORDER BY a.nickname, a.id
         """.trimIndent(),
         { row, _ -> FollowedPerson(row.getString("id"), row.getString("nickname")) }, account,
     )
@@ -286,6 +288,7 @@ internal class PrayerFeed(
     }
 
     private fun followById(account: Long, id: Long) {
+        member(account, id)
         if (id == account) invalid("내 계정은 팔로우할 수 없어요.")
         val inserted = jdbc.update(
             "INSERT IGNORE INTO prayer_follows (follower_id, followed_id) VALUES (?, ?)",
@@ -390,7 +393,7 @@ internal class PrayerFeed(
             ) AS calendar_available,
             (SELECT COUNT(*) FROM prayer_follows WHERE followed_id = a.id) AS follower_count,
             (SELECT COUNT(*) FROM prayer_follows WHERE follower_id = a.id) AS following_count
-        FROM visible_accounts a CROSS JOIN (SELECT ? AS id) viewer
+        FROM visible_accounts a JOIN (SELECT ? AS id) viewer ON NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=viewer.id AND bp.other_id=a.id)
         LEFT JOIN prayer_activity_settings s ON s.account_id = a.id
     """.trimIndent()
 
@@ -442,7 +445,7 @@ internal class PrayerFeed(
         JOIN prayer_group_members viewer ON viewer.group_id = g.id AND viewer.account_id = ?
         JOIN prayer_group_members m ON m.group_id = g.id
         JOIN visible_accounts a ON a.id = m.account_id
-        WHERE g.id = ? ORDER BY owner DESC, a.nickname, a.id
+        WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=viewer.account_id AND bp.other_id=a.id) AND g.id = ? ORDER BY owner DESC, a.nickname, a.id
         """.trimIndent(),
         { row, _ ->
             GroupMember(row.getString("id"), row.getString("nickname"), row.getString("name"),
@@ -491,6 +494,7 @@ internal class PrayerFeed(
                 val groupId = group.id.toLong()
                 addMembership(account, groupId)
                 for (invitee in invitees) {
+                    member(account, invitee)
                     jdbc.update(
                         """
                         INSERT INTO prayer_group_invitations (group_id, account_id)
