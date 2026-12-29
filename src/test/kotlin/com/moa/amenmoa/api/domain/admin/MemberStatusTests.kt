@@ -41,6 +41,24 @@ class MemberStatusTests {
     }
 
     @Test
+    fun memberReportsRequireAdminAndOnlyAuditSuccessfulReviews() {
+        `when`(repository.adminCount(1L)).thenReturn(0L)
+        assertFailsWith<ResponseStatusException> { service.reports(jwt, 0, "members") }
+        assertFailsWith<ResponseStatusException> { service.reviewMemberReport(jwt, 9L) }
+        verify(repository, never()).reviewMemberReport(9L)
+        verify(repository, never()).reports(0, "members")
+
+        `when`(repository.adminCount(1L)).thenReturn(1L)
+        `when`(repository.reviewMemberReport(9L)).thenReturn(true, false)
+        service.reports(jwt, 0, "members")
+        verify(repository).reports(0, "members")
+        service.reviewMemberReport(jwt, 9L)
+        assertFailsWith<ResponseStatusException> { service.reviewMemberReport(jwt, 9L) }
+        verify(repository, times(1)).audit(1L, "member_review", 9L)
+        verifyNoInteractions(sessions)
+    }
+
+    @Test
     fun activationDoesNotRevokeSessions() {
         `when`(repository.changeStatus(2L, "LOCKED", "ACTIVE")).thenReturn(true)
         service.changeStatus(jwt, 2L, StatusChange(MemberStatus.LOCKED, MemberStatus.ACTIVE))

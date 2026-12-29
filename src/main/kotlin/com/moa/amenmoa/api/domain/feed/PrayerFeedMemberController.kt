@@ -68,7 +68,7 @@ internal class PrayerFeedMemberController(
 
     @GetMapping("/members/{id}")
     fun member(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
-        feed.member(accounts.resolve(jwt), id)
+        feed.profile(accounts.resolve(jwt), id)
 
     @GetMapping("/members/{id}/topics")
     fun memberTopics(

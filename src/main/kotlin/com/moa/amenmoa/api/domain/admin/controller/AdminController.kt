@@ -16,6 +16,11 @@ internal class AdminController(private val service: AdminService) {
     fun reports(@AuthenticationPrincipal jwt: Jwt, @RequestParam(defaultValue = "0") page: Int,
                 @RequestParam(defaultValue = "all") filter: String) = service.reports(jwt, page, filter)
 
+    @PostMapping("/member-reports/{reportId}/review")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun reviewMemberReport(@AuthenticationPrincipal jwt: Jwt, @PathVariable reportId: Long) =
+        service.reviewMemberReport(jwt, reportId)
+
     @PostMapping("/reports/{id}/review")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun review(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,

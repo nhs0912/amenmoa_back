@@ -284,7 +284,7 @@ internal class PrayerFeed(
     fun setFollowing(account: Long, target: Long, enabled: Boolean): FeedMember {
         member(account, target)
         if (enabled) followById(account, target) else unfollow(account, target)
-        return member(account, target)
+        return profile(account, target)
     }
 
     private fun followById(account: Long, id: Long) {
@@ -307,6 +307,11 @@ internal class PrayerFeed(
     fun startTopicTimer(account: Long, topic: Long, session: UUID) {
         topics.requireVisible(account, topic)
         notifications.topicTimerStarted(account, topic, session)
+    }
+
+    fun profile(viewer: Long, id: Long): FeedMember {
+        val member = member(viewer, id)
+        return if (member.mine) member else member.copy(topicCount = topics.sharedProfileCount(viewer, id))
     }
 
     fun member(viewer: Long, id: Long): FeedMember = jdbc.query(

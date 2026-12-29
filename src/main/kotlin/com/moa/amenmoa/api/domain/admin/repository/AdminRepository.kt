@@ -40,7 +40,21 @@ internal class AdminRepository(
     fun audit(actor: Long, section: String, id: Long) =
         jdbc.update("INSERT INTO admin_actions(actor_id, resource, target_id, created_at) VALUES (?, ?, ?, UTC_TIMESTAMP())", actor, section, id)
 
+    fun reviewMemberReport(reportId: Long) = jdbc.update(
+        "UPDATE member_reports SET reviewed_at=UTC_TIMESTAMP(6) WHERE id=? AND reviewed_at IS NULL", reportId,
+    ) == 1
+
     fun reports(page: Int, filter: String): List<Map<String, Any?>> {
+        if (filter == "members") return jdbc.queryForList(
+            """SELECT CAST(r.id AS CHAR) AS reportId, CAST(a.id AS CHAR) AS id,
+                      a.nickname AS label, a.role AS detail, a.member_status AS status, r.reason,
+                      COALESCE(r.pending,0) AS pending,
+                      DATE_FORMAT(r.created_at+INTERVAL 9 HOUR,'%Y.%m.%d %H:%i') AS reportedAt,
+                      (SELECT COUNT(*) FROM member_reports m WHERE m.member_id=r.member_id AND m.pending=1) AS openCount
+               FROM member_reports r JOIN accounts a ON a.id=r.member_id
+               WHERE a.withdrawal_requested_at IS NULL
+               ORDER BY r.pending DESC, r.id DESC LIMIT 21 OFFSET ?""", page * 20,
+        )
         if (filter == "reporters") return jdbc.queryForList(
             """SELECT CAST(a.id AS CHAR) AS id, a.nickname AS nickname, a.role, a.member_status AS status,
                       COUNT(*) AS total, SUM(r.reviewed_at IS NOT NULL) AS cleared,

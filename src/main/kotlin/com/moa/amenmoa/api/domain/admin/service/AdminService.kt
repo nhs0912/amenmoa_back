@@ -40,9 +40,16 @@ internal class AdminService(
 
     fun reports(jwt: Jwt, page: Int, filter: String): List<Map<String, Any?>> {
         admin(jwt)
-        if (page !in 0..1000000 || filter !in setOf("all", "pending", "hidden", "resolved", "reporters"))
+        if (page !in 0..1000000 || filter !in setOf("all", "pending", "hidden", "resolved", "reporters", "members"))
             throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         return repository.reports(page, filter)
+    }
+
+    @Transactional
+    fun reviewMemberReport(jwt: Jwt, reportId: Long) {
+        val actor = admin(jwt)
+        if (!repository.reviewMemberReport(reportId)) throw ResponseStatusException(HttpStatus.CONFLICT)
+        repository.audit(actor, "member_review", reportId)
     }
 
     @Transactional

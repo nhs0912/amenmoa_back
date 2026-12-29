@@ -70,7 +70,18 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
 
     fun memberTopics(account: Long, author: Long, before: Long?): FeedPage =
         if (account == author) page(account, before, "t.author_id = ? AND (${accessFor(viewer)})", author)
-        else page(account, before, "t.author_id = ? AND t.visibility IN ('FOLLOWERS', 'FRIENDS') AND (${accessFor(viewer)})", author)
+        else page(account, before, sharedProfileScope, author)
+
+    private val sharedProfileScope =
+        "t.author_id = ? AND t.visibility IN ('FOLLOWERS', 'FRIENDS') AND (${accessFor(viewer)})"
+
+    fun sharedProfileCount(account: Long, author: Long): Long = jdbc.queryForObject(
+        """SELECT COUNT(*) FROM prayer_feed_topics t
+           CROSS JOIN (SELECT CAST(? AS SIGNED) AS account_id) viewer
+           WHERE $sharedProfileScope
+           AND NOT EXISTS (SELECT 1 FROM hidden_topics ht WHERE ht.viewer_id=$viewer AND ht.topic_id=t.id)""",
+        Long::class.java, account, author,
+    )!!
 
     fun groupTopics(account: Long, group: Long, before: Long?): FeedPage =
         page(account, before, "t.group_id = ? AND ${groupAccess(viewer)}", group)

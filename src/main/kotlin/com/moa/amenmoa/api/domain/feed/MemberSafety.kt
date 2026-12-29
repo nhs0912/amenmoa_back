@@ -9,6 +9,9 @@ import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.*
 
+internal data class MemberReport(val reason: String)
+internal enum class MemberReportReason { SPAM, HARASSMENT, IMPERSONATION, INAPPROPRIATE, OTHER }
+
 @RestController
 @RequestMapping(PRAYER_FEED_PATH)
 internal class MemberSafety(
@@ -67,6 +70,24 @@ internal class MemberSafety(
         val me = accounts.resolve(jwt)
         topics.requireReadable(me, id)
         jdbc.update("INSERT IGNORE INTO hidden_topics(viewer_id,topic_id) VALUES (?,?)", me,id)
+    }
+
+    @PutMapping("/members/{id}/report")
+    @Transactional
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun reportMember(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @RequestBody request: MemberReport) {
+        val me = accounts.resolve(jwt)
+        if (MemberReportReason.entries.none { it.name == request.reason })
+            throw FeedFailure(HttpStatus.BAD_REQUEST, "신고 사유를 선택해 주세요.")
+        if (me == id || jdbc.queryForList(
+                """SELECT id FROM visible_accounts WHERE id=? AND withdrawal_requested_at IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM blocked_pairs WHERE viewer_id=? AND other_id=?)""", id, me, id,
+            ).isEmpty()) throw FeedFailure(HttpStatus.NOT_FOUND, "회원을 찾을 수 없어요.")
+        // Retries leave the original reason and submission time intact until review.
+        jdbc.update(
+            """INSERT INTO member_reports(member_id, reporter_id, reason, created_at)
+               VALUES (?, ?, ?, UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE id=id""", id, me, request.reason,
+        )
     }
 
     @PutMapping("/reports/{id}")
