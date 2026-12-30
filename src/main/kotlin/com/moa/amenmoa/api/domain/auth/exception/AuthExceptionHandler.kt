@@ -31,6 +31,7 @@ import org.springframework.web.server.ResponseStatusException
         CommentController::class,
         GroupController::class,
         PrayerFeedMemberController::class,
+        com.moa.amenmoa.api.domain.feed.TopicPhotos::class,
         PrayerFeedCommunityController::class,
         PrayerFeedNotificationController::class,
         PrayerRecordsController::class,
