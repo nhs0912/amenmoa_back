@@ -63,7 +63,7 @@ internal class PrayerFeedController(
     fun updateAnswer(
         @AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long,
         @PathVariable answer: Long, @RequestBody request: EditPrayerAnswer,
-    ) = answers.update(accounts.resolve(jwt), id, answer, request.body)
+    ) = answers.update(accounts.resolve(jwt), id, answer, request.body, request.photoIds)
 
     @PutMapping("/{id}/answers/{answer}/reaction/{reaction}")
     fun reactToAnswer(

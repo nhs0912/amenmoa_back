@@ -115,7 +115,7 @@ internal class AvatarObjects(
     @Scheduled(fixedDelay = 300000, initialDelay = 90000)
     fun cleanupPhotos() {
         // A deleted topic leaves a non-null position via ON DELETE SET NULL.
-        val stale = "topic_id IS NULL AND (position IS NOT NULL OR owner_id IS NULL OR created_at <= NOW() - INTERVAL 24 HOUR)"
+        val stale = "answer_id IS NULL AND topic_id IS NULL AND (position IS NOT NULL OR owner_id IS NULL OR created_at <= NOW() - INTERVAL 24 HOUR)"
         for (id in jdbc.queryForList("SELECT photo_id FROM topic_photos WHERE $stale LIMIT 30", String::class.java).filterNotNull()) {
             if (jdbc.update("UPDATE topic_photos SET position=-1,ready=FALSE WHERE photo_id=? AND $stale", id) != 1) continue
             for (size in PhotoVariant.entries) client.deleteObject { it.bucket(bucket).key(path(id, size)) }

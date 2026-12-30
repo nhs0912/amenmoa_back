@@ -1017,7 +1017,11 @@ class AuthIntegrationTests {
 		request("POST", records, 204, entry("unlinked", 30) - "topicId", participant)
 
 		val answers = "$target/answers"
-		val first = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "첫 응답")
+		val answerPhotos = List(2) { UUID.randomUUID().toString() }
+		for (photo in answerPhotos) {
+			jdbc.update("INSERT INTO topic_photos(photo_id,owner_id,ready) SELECT ?,author_id,TRUE FROM prayer_feed_topics WHERE id=?", photo, id)
+		}
+		val first = mapOf("requestId" to UUID.randomUUID().toString(), "body" to "첫 응답", "photoIds" to answerPhotos)
 		request("POST", answers, 404, first, participant)
 		request("POST", answers, 400, first + ("body" to " "), author)
 		repeat(2) { request("POST", answers, 201, first, author) }
@@ -1034,6 +1038,15 @@ class AuthIntegrationTests {
 		assertEquals(2, notices.size)
 		val focus = notices.last().path("answerId").stringValue()
 		assertEquals(id, notices.last().path("targetId").stringValue())
+		val editPath = "$answers/$focus"
+		assertEquals(answerPhotos, List(2) { history[1].path("photoIds")[it].stringValue()!! })
+		request("POST", answers, 400, first + ("requestId" to UUID.randomUUID().toString()), author)
+		val reordered = request("PUT", editPath, 200, first + ("photoIds" to answerPhotos.reversed()), author).json()
+		assertEquals(answerPhotos.reversed(), List(2) { reordered.path("photoIds")[it].stringValue()!! })
+		val preserved = request("PUT", editPath, 200, mapOf("body" to "첫 응답"), author).json()
+		assertEquals(answerPhotos.reversed(), List(2) { preserved.path("photoIds")[it].stringValue()!! })
+		val removed = request("PUT", editPath, 200, first + ("photoIds" to emptyList<String>()), author).json()
+		assertEquals(0, removed.path("photoIds").size())
 		val reaction = "$answers/$focus/reaction"
 		request("PUT", "$reaction/HEART", 404, token = other)
 		repeat(2) {

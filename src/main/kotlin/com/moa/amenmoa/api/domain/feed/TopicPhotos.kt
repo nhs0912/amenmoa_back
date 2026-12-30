@@ -13,20 +13,21 @@ import org.springframework.web.bind.annotation.*
 
 internal enum class PhotoVariant(val side: Int) { THUMB(320), FEED(1080), FULL(2048) }
 
-// Called inside the topic write transaction. Detached objects are never reusable.
-internal fun JdbcTemplate.attachPhotos(owner: Long, topic: Long, photos: List<UUID>) {
+// Called inside the topic or answer write transaction. Detached objects are never reusable.
+internal fun JdbcTemplate.attachPhotos(owner: Long, target: Long, photos: List<UUID>, answer: Boolean = false) {
+    val column = if (answer) "answer_id" else "topic_id"
     fun invalid(): Nothing = throw FeedFailure(HttpStatus.BAD_REQUEST, "사진을 다시 선택해 주세요.")
     if (photos.size > 10 || photos.distinct().size != photos.size) invalid()
-    update("UPDATE topic_photos SET position=NULL WHERE topic_id=?", topic)
+    update("UPDATE topic_photos SET position=NULL WHERE $column=?", target)
     photos.forEachIndexed { i, photo ->
         val count = update(
-            """UPDATE topic_photos SET topic_id=?, position=?
+            """UPDATE topic_photos SET $column=?, position=?
                WHERE photo_id=? AND owner_id=? AND ready AND
-               (topic_id=? OR (topic_id IS NULL AND position IS NULL AND created_at > NOW() - INTERVAL 24 HOUR))""",
-            topic, i, photo.toString(), owner, topic)
+               ($column=? OR (topic_id IS NULL AND answer_id IS NULL AND position IS NULL AND created_at > NOW() - INTERVAL 24 HOUR))""",
+            target, i, photo.toString(), owner, target)
         if (count != 1) invalid()
     }
-    update("UPDATE topic_photos SET topic_id=NULL,position=-1 WHERE topic_id=? AND position IS NULL", topic)
+    update("UPDATE topic_photos SET $column=NULL,position=-1 WHERE $column=? AND position IS NULL", target)
 }
 
 @RestController
@@ -53,7 +54,9 @@ internal class TopicPhotos(
         val viewer = accounts.resolve(jwt)
         topics.requireReadable(viewer, topic)
         val found = jdbc.queryForList(
-            """SELECT p.photo_id FROM topic_photos p JOIN prayer_feed_topics t ON t.id=p.topic_id
+            """SELECT p.photo_id FROM topic_photos p
+               LEFT JOIN prayer_topic_answers a ON a.id=p.answer_id
+               JOIN prayer_feed_topics t ON t.id=COALESCE(p.topic_id,a.topic_id)
                WHERE t.id=? AND p.photo_id=? AND p.ready AND t.reported_at IS NULL
                AND NOT EXISTS (SELECT 1 FROM hidden_topics WHERE viewer_id=? AND topic_id=t.id)""",
             topic, photo.toString(), viewer)
