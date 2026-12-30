@@ -14,7 +14,9 @@ internal data class PrayerParticipant(
     val mine: Boolean = false, val followed: Boolean = false,
 )
 internal data class PrayerParticipantPage(val items: List<PrayerParticipant>, val nextBefore: String?)
+internal data class TagMember(val id: String, val avatarVersion: String?)
 internal data class FeedTopic(
+    val tagMembers: Map<String, TagMember> = emptyMap(),
     val id: String,
     val author: String,
     val authorId: String,
@@ -250,9 +252,23 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             "SELECT topic_id, photo_id FROM topic_photos WHERE topic_id IN ($placeholders) AND ready ORDER BY position",
             { row, _ -> row.getString(1) to row.getString(2) }, *ids,
         ).groupBy({ it.first }, { it.second })
+        val tagMembers = mutableMapOf<String, MutableMap<String, TagMember>>()
         val tags = jdbc.query(
-            "SELECT topic_id, tag_label FROM prayer_topic_tags WHERE topic_id IN ($placeholders) AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp JOIN accounts u ON u.id=bp.other_id WHERE bp.viewer_id=$account AND tag_key=CONCAT('@',u.nickname_key)) ORDER BY position",
-            { row, _ -> row.getString("topic_id") to row.getString("tag_label") }, *ids,
+            """SELECT t.topic_id, t.tag_label, a.id AS member_id, a.avatar_version
+               FROM prayer_topic_tags t
+               LEFT JOIN visible_accounts a ON t.tag_key=CONCAT('@', a.nickname_key)
+               WHERE t.topic_id IN ($placeholders) AND NOT EXISTS (
+                 SELECT 1 FROM blocked_pairs bp JOIN accounts u ON u.id=bp.other_id
+                 WHERE bp.viewer_id=$account AND t.tag_key=CONCAT('@',u.nickname_key))
+               ORDER BY t.position""",
+            { row, _ ->
+                val topic = row.getString("topic_id")
+                val label = row.getString("tag_label")
+                row.getString("member_id")?.let { id ->
+                    tagMembers.getOrPut(topic) { mutableMapOf() }[label] = TagMember(id, row.getString("avatar_version"))
+                }
+                topic to label
+            }, *ids,
         ).groupBy({ it.first }, { it.second })
         val ownedFriendTopicIds = rows
             .filter { it.mine && it.visibility == TopicVisibility.FRIENDS }
@@ -311,6 +327,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
             val prayer = prayers[topic.id]
             topic.copy(
                 photoIds = if (topic.reported) emptyList() else photos[topic.id].orEmpty(),
+                tagMembers = if (topic.reported) emptyMap() else tagMembers[topic.id].orEmpty(),
                 tags = if (topic.reported) emptyList() else tags[topic.id].orEmpty(),
                 reactionCounts = if (topic.hideLikeCount) emptyMap() else reactions[topic.id].orEmpty().toMap(),
                 followedHearts = if (topic.hideLikeCount) emptyList() else followedHearts[topic.id].orEmpty(),

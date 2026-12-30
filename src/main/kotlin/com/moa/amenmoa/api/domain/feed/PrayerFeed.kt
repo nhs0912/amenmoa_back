@@ -29,8 +29,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 
-internal data class FollowedPerson(val id: String, val nickname: String)
-internal data class GroupMember(val id: String, val nickname: String?, val name: String?, val owner: Boolean, val mine: Boolean)
+internal data class FollowedPerson(val id: String, val nickname: String, val avatarVersion: String? = null)
+internal data class GroupMember(val id: String, val nickname: String?, val name: String?, val owner: Boolean, val mine: Boolean, val avatarVersion: String? = null)
 internal data class FeedGroup(val id: String, val name: String, val inviteCode: String?, val public: Boolean, val joined: Boolean = true, val canDelete: Boolean = false, val pending: Boolean = false)
 internal data class FeedMember(
     val id: String,
@@ -262,10 +262,10 @@ internal class PrayerFeed(
 
     fun following(account: Long): List<FollowedPerson> = jdbc.query(
         """
-        SELECT a.id, a.nickname FROM prayer_follows f JOIN visible_accounts a ON a.id = f.followed_id
+        SELECT a.id, a.nickname, a.avatar_version FROM prayer_follows f JOIN visible_accounts a ON a.id = f.followed_id
         WHERE f.follower_id = ? AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=f.follower_id AND bp.other_id=a.id) ORDER BY a.nickname, a.id
         """.trimIndent(),
-        { row, _ -> FollowedPerson(row.getString("id"), row.getString("nickname")) }, account,
+        { row, _ -> FollowedPerson(row.getString("id"), row.getString("nickname"), row.getString("avatar_version")) }, account,
     )
 
     @Transactional
@@ -447,7 +447,7 @@ internal class PrayerFeed(
 
     fun groupMembers(account: Long, group: Long): List<GroupMember> = jdbc.query(
         """
-        SELECT a.id, a.nickname, a.name, a.id = g.owner_id AS owner, a.id = viewer.account_id AS mine
+        SELECT a.id, a.nickname, a.name, a.avatar_version, a.id = g.owner_id AS owner, a.id = viewer.account_id AS mine
         FROM prayer_groups g
         JOIN prayer_group_members viewer ON viewer.group_id = g.id AND viewer.account_id = ?
         JOIN prayer_group_members m ON m.group_id = g.id
@@ -456,7 +456,7 @@ internal class PrayerFeed(
         """.trimIndent(),
         { row, _ ->
             GroupMember(row.getString("id"), row.getString("nickname"), row.getString("name"),
-                row.getBoolean("owner"), row.getBoolean("mine"))
+                row.getBoolean("owner"), row.getBoolean("mine"), row.getString("avatar_version"))
         },
         account, group,
     ).ifEmpty { throw FeedFailure(HttpStatus.NOT_FOUND, "가입한 모임을 찾을 수 없어요.") }
