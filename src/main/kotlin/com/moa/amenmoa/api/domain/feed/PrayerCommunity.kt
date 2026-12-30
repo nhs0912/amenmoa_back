@@ -145,9 +145,9 @@ internal class PrayerCommunity(
     }
 
     fun rooms(viewer: Long): List<PrayerRoom> = jdbc.query(
-        "$roomSelect WHERE $roomAccess AND (r.owner_id = ? OR r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) " +
+        "$roomSelect WHERE $roomAccess AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) " +
             "ORDER BY active_count DESC, r.id DESC LIMIT 100",
-        roomMapper, viewer, viewer, viewer, viewer, viewer, viewer,
+        roomMapper, viewer, viewer, viewer, viewer, viewer,
     )
 
     @Transactional
@@ -344,8 +344,21 @@ internal class PrayerCommunity(
         return LiveRoomInviteResult(invited)
     }
 
+    @Transactional
     fun leaveRoom(viewer: Long, room: Long, session: UUID) {
-        jdbc.update("DELETE FROM prayer_room_presence WHERE room_id = ? AND account_id = ? AND session_id = ?", room, viewer, session.toString())
+        val owner = jdbc.query("SELECT owner_id FROM prayer_rooms WHERE id=? FOR UPDATE",
+            { row, _ -> row.getLong(1) }, room).firstOrNull() ?: return
+        val left = jdbc.update("DELETE FROM prayer_room_presence WHERE room_id = ? AND account_id = ? AND session_id = ?", room, viewer, session.toString())
+        if (left == 0) return
+        // A guest leaving an unused room must not close it for its creator.
+        if (owner == viewer) {
+            jdbc.update("UPDATE prayer_rooms SET host_left=TRUE WHERE id=?", room)
+        }
+        jdbc.update(
+            """UPDATE prayer_rooms SET ends_at=UTC_TIMESTAMP(6), notification_due_at=NULL
+               WHERE id=? AND host_left AND (ends_at IS NULL OR ends_at>UTC_TIMESTAMP(6))
+               AND NOT EXISTS (SELECT 1 FROM prayer_room_presence WHERE room_id=? AND expires_at>UTC_TIMESTAMP(6))""",
+            room, room)
     }
 
     private fun ownsGroup(viewer: Long, group: Long): Boolean = jdbc.query(

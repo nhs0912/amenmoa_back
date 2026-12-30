@@ -522,7 +522,8 @@ class AuthIntegrationTests {
 		request("POST", "$room/live-invites", 403, recipient, host)
 		val heartbeats = List(2) { "$room/presence/${UUID.randomUUID()}" }
 		for (heartbeat in heartbeats) request("PUT", heartbeat, 204, token = host)
-		request("PUT", "$room/presence/${UUID.randomUUID()}", 204, token = guest)
+		val guestSession = "$room/presence/${UUID.randomUUID()}"
+		request("PUT", guestSession, 204, token = guest)
 		val roster = request("GET", "$room/participants", 200, token = guest).json()
 		assertEquals(2, roster.path("activeCount").intValue())
 		assertEquals(2, roster.path("people").size())
@@ -538,6 +539,9 @@ class AuthIntegrationTests {
 		assertEquals("@live-room-host", invite.path("preview").stringValue())
 		for (heartbeat in heartbeats) request("DELETE", heartbeat, 204, token = host)
 		assertEquals(1, request("GET", "$room/participants", 200, token = guest).json().path("activeCount").intValue())
+		request("DELETE", guestSession, 204, token = guest)
+		assertFalse(request("GET", "$base/rooms", 200, token = host).json().any { it.path("id").stringValue() == id })
+		request("PUT", guestSession, 404, token = guest)
 	}
 
 	@Test
