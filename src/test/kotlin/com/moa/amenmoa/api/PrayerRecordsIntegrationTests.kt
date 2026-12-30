@@ -242,6 +242,34 @@ class PrayerRecordsIntegrationTests {
     }
 
     @Test
+    fun topicPhotosRequireOwnershipAndFollowTopicVisibility() {
+        val (account, owner) = testAccount()
+        val stranger = accountToken()
+        val ids = List(2) { UUID.randomUUID().toString() }
+        ids.forEach {
+            jdbc.update("INSERT INTO topic_photos(photo_id,owner_id,ready) VALUES (?,?,TRUE)", it, account)
+        }
+        fun post(token: String, photos: List<String>, status: Int) =
+            request("POST", status, token, path = PRAYER_FEED_PATH, body = mapOf(
+                "requestId" to UUID.randomUUID().toString(), "title" to "Photos",
+                "visibility" to "PRIVATE", "photoIds" to photos))
+        post(stranger, ids, 400)
+        post(owner, ids + ids, 400)
+        val topic = json.readTree(post(owner, ids, 201).body())
+        val path = "$PRAYER_FEED_PATH/${topic.path("id").stringValue()}"
+        assertEquals(ids.first(), topic.path("photoIds").get(0).stringValue())
+        post(owner, ids, 400)
+        val url = "$path/photos/${ids.first()}?size=FULL"
+        request("GET", 404, stranger, path = url)
+        request("PUT", 200, owner, path = path, body = mapOf("title" to "Edit", "photoIds" to ids.reversed()))
+        val edited = json.readTree(request("GET", 200, owner, path = path).body())
+        assertEquals(ids.last(), edited.path("photoIds").get(0).stringValue())
+        request("PUT", 200, owner, path = path, body = mapOf("title" to "Remove", "photoIds" to emptyList<String>()))
+        request("GET", 404, owner, path = url)
+        post(owner, ids, 400)
+    }
+
+    @Test
     fun publicTopicRequiresExplicitShareAndRotationInvalidatesOldLinks() {
         val owner = accountToken()
         val topic = json.readTree(request("POST", 201, owner, body = mapOf(

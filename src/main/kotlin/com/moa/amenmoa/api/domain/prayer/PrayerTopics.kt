@@ -30,6 +30,7 @@ internal data class FeedTopic(
     val groupId: String? = null,
     val canDelete: Boolean = mine,
     val createdAt: String,
+    val photoIds: List<String> = emptyList(),
     val tags: List<String> = emptyList(),
     val reactionCounts: Map<String, Long> = emptyMap(),
     val followedHearts: List<PrayerParticipant> = emptyList(),
@@ -245,6 +246,10 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         if (rows.isEmpty()) return rows
         val ids = rows.map { it.id.toLong() }.toTypedArray()
         val placeholders = ids.joinToString(", ") { "?" }
+        val photos = jdbc.query(
+            "SELECT topic_id, photo_id FROM topic_photos WHERE topic_id IN ($placeholders) AND ready ORDER BY position",
+            { row, _ -> row.getString(1) to row.getString(2) }, *ids,
+        ).groupBy({ it.first }, { it.second })
         val tags = jdbc.query(
             "SELECT topic_id, tag_label FROM prayer_topic_tags WHERE topic_id IN ($placeholders) AND NOT EXISTS (SELECT 1 FROM blocked_pairs bp JOIN accounts u ON u.id=bp.other_id WHERE bp.viewer_id=$account AND tag_key=CONCAT('@',u.nickname_key)) ORDER BY position",
             { row, _ -> row.getString("topic_id") to row.getString("tag_label") }, *ids,
@@ -305,6 +310,7 @@ internal class PrayerTopics(private val jdbc: JdbcTemplate) {
         return rows.map { topic ->
             val prayer = prayers[topic.id]
             topic.copy(
+                photoIds = if (topic.reported) emptyList() else photos[topic.id].orEmpty(),
                 tags = if (topic.reported) emptyList() else tags[topic.id].orEmpty(),
                 reactionCounts = if (topic.hideLikeCount) emptyMap() else reactions[topic.id].orEmpty().toMap(),
                 followedHearts = if (topic.hideLikeCount) emptyList() else followedHearts[topic.id].orEmpty(),

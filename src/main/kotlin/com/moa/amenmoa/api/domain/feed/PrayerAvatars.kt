@@ -59,25 +59,7 @@ internal class PrayerAvatars(
     @Synchronized
     private fun save(account: Long, bytes: ByteArray, previous: String? = null) {
         val maxSide = if (objects == null) 192 else AvatarSize.FULL.side
-        val image = try {
-            ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { stream ->
-                val readers = ImageIO.getImageReaders(stream)
-                if (!readers.hasNext()) invalid()
-                val reader = readers.next()
-                try {
-                    if (!reader.formatName.equals("PNG", ignoreCase = true)) invalid()
-                    reader.setInput(stream, true, true)
-                    if (reader.getWidth(0) !in 1..maxSide || reader.getHeight(0) !in 1..maxSide) invalid()
-                    reader.read(0)
-                } finally {
-                    reader.dispose()
-                }
-            }
-        } catch (_: IllegalArgumentException) {
-            invalid()
-        } catch (_: IOException) {
-            invalid()
-        }
+        val image = decodePhoto(bytes, maxSide)
         if (objects != null) return objects.save(account, image, previous)
         val output = ByteArrayOutputStream()
         ImageIO.write(image, "PNG", output)
@@ -97,5 +79,28 @@ internal class PrayerAvatars(
 
         const val maxBytes = 192 * 1024
         const val maxEncodedSize = maxBytes * 4 / 3
+    }
+}
+
+internal fun decodePhoto(bytes: ByteArray, maxSide: Int): java.awt.image.BufferedImage {
+    fun invalid(): Nothing = throw FeedFailure(HttpStatus.BAD_REQUEST, "사진을 읽지 못했어요.")
+    return try {
+        ImageIO.createImageInputStream(ByteArrayInputStream(bytes)).use { stream ->
+            val readers = ImageIO.getImageReaders(stream)
+            if (!readers.hasNext()) invalid()
+            val reader = readers.next()
+            try {
+                if (!reader.formatName.equals("PNG", ignoreCase = true)) invalid()
+                reader.setInput(stream, true, true)
+                if (reader.getWidth(0) !in 1..maxSide || reader.getHeight(0) !in 1..maxSide) invalid()
+                reader.read(0)
+            } finally {
+                reader.dispose()
+            }
+        }
+    } catch (_: IllegalArgumentException) {
+        invalid()
+    } catch (_: IOException) {
+        invalid()
     }
 }

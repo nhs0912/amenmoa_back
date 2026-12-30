@@ -131,6 +131,7 @@ internal class PrayerFeed(
         if (post.visibility != null) syncRecipients(id, post.visibility, recipients)
         jdbc.update("DELETE FROM prayer_topic_tags WHERE topic_id = ?", id)
         insertTags(id, tags)
+        post.photoIds?.let { jdbc.attachPhotos(account, id, it) }
         mentions.sync(account, id, title, body, tags.values)
         return topics.byId(account, id)
     }
@@ -198,6 +199,7 @@ internal class PrayerFeed(
         val topicId = topic.id.toLong()
         syncRecipients(topicId, post.visibility, recipients)
         insertTags(topicId, tags)
+        post.photoIds?.let { jdbc.attachPhotos(account, topicId, it) }
         mentions.sync(account, topicId, title, body, tags.values)
         return topics.byId(account, topicId)
     }

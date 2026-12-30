@@ -165,12 +165,14 @@ internal data class NewTopic(
     val groupId: Long? = null,
     val recipientIds: List<Long> = emptyList(),
     val tags: List<String> = emptyList(),
+    val photoIds: List<UUID>? = null,
 )
 
 internal data class TopicEdit(
     val title: String,
     val body: String = "",
     val tags: List<String> = emptyList(),
+    val photoIds: List<UUID>? = null,
     val visibility: TopicVisibility? = null,
     val groupId: Long? = null,
     val recipientIds: List<Long>? = null,

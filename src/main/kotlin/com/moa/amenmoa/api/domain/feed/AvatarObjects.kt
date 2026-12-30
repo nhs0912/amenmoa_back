@@ -24,7 +24,11 @@ import software.amazon.awssdk.services.s3.S3Client
 internal enum class AvatarSize(val side: Int) { SMALL(160), PROFILE(512), FULL(2048) }
 
 internal fun avatarJpeg(source: BufferedImage, size: AvatarSize): ByteArray {
-    val ratio = minOf(1.0, size.side.toDouble() / maxOf(source.width, source.height))
+    return scaledJpeg(source, size.side)
+}
+
+private fun scaledJpeg(source: BufferedImage, side: Int): ByteArray {
+    val ratio = minOf(1.0, side.toDouble() / maxOf(source.width, source.height))
     val result = BufferedImage(maxOf(1, (source.width * ratio).toInt()),
         maxOf(1, (source.height * ratio).toInt()), BufferedImage.TYPE_INT_RGB)
     val g = result.createGraphics()
@@ -83,6 +87,39 @@ internal class AvatarObjects(
         for (version in stale.filterNotNull()) {
             for (size in AvatarSize.entries) client.deleteObject { it.bucket(bucket).key(key(version, size)) }
             jdbc.update("DELETE FROM avatar_objects WHERE version=?", version)
+        }
+    }
+
+    private fun path(id: String, size: PhotoVariant) = "prayer-topics/$id/${size.side}.jpg"
+
+    fun photo(id: String, size: PhotoVariant): ByteArray =
+        client.getObjectAsBytes { it.bucket(bucket).key(path(id, size)) }.asByteArray()
+
+    @Synchronized
+    fun stage(owner: Long, bytes: ByteArray): String {
+        val recent = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM topic_photos WHERE owner_id=? AND created_at > NOW() - INTERVAL 1 HOUR",
+            Long::class.java, owner) ?: 0
+        if (recent >= 60) throw FeedFailure(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS, "잠시 후 다시 시도해 주세요.")
+        val image = decodePhoto(bytes, 2048)
+        val id = UUID.randomUUID().toString()
+        jdbc.update("INSERT INTO topic_photos(photo_id,owner_id) VALUES (?,?)", id, owner)
+        for (size in PhotoVariant.entries) {
+            client.putObject({ it.bucket(bucket).key(path(id, size)).contentType("image/jpeg") },
+                RequestBody.fromBytes(scaledJpeg(image, size.side)))
+        }
+        jdbc.update("UPDATE topic_photos SET ready=TRUE WHERE photo_id=?", id)
+        return id
+    }
+
+    @Scheduled(fixedDelay = 300000, initialDelay = 90000)
+    fun cleanupPhotos() {
+        // A deleted topic leaves a non-null position via ON DELETE SET NULL.
+        val stale = "topic_id IS NULL AND (position IS NOT NULL OR owner_id IS NULL OR created_at <= NOW() - INTERVAL 24 HOUR)"
+        for (id in jdbc.queryForList("SELECT photo_id FROM topic_photos WHERE $stale LIMIT 30", String::class.java).filterNotNull()) {
+            if (jdbc.update("UPDATE topic_photos SET position=-1,ready=FALSE WHERE photo_id=? AND $stale", id) != 1) continue
+            for (size in PhotoVariant.entries) client.deleteObject { it.bucket(bucket).key(path(id, size)) }
+            jdbc.update("DELETE FROM topic_photos WHERE photo_id=?", id)
         }
     }
 
