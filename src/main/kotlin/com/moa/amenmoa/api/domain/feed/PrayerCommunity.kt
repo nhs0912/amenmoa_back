@@ -2,6 +2,7 @@ package com.moa.amenmoa.api.domain.feed
 
 import com.moa.amenmoa.api.domain.group.GroupRequests
 import com.moa.amenmoa.api.domain.notification.PrayerNotifications
+import org.springframework.scheduling.annotation.Scheduled
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -40,6 +41,9 @@ internal data class PrayerRoom(
     val liveStartedAt: String? = null,
 )
 
+internal enum class Greeting { WAVE, SMILE, HEART }
+internal data class WaitingUpdate(val greeting: Greeting? = null)
+internal data class WaitingMember(val id: String, val userName: String, val mine: Boolean, val greeting: String?)
 internal data class LiveRoomMember(val id: String, val userName: String, val name: String?, val mine: Boolean)
 internal data class LiveRoomParticipants(
     val activeCount: Int,
@@ -271,6 +275,39 @@ internal class PrayerCommunity(
             "INSERT INTO prayer_room_guests (room_id, account_id) SELECT ?, id FROM visible_accounts WHERE id = ?",
             room, guest,
         )
+    }
+
+    @Transactional
+    fun waitInRoom(viewer: Long, room: Long, session: UUID, update: WaitingUpdate): List<WaitingMember> {
+        val allowed = jdbc.query(
+            """SELECT r.id FROM prayer_rooms r WHERE r.id=? AND $roomAccess
+               AND r.starts_at > UTC_TIMESTAMP(6) AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)) FOR SHARE""",
+            { row, _ -> row.getLong(1) }, room, viewer, viewer, viewer, viewer)
+        if (allowed.isEmpty()) unavailableRoom()
+        jdbc.update(
+            """INSERT INTO prayer_room_waiting(room_id,account_id,session_id,greeting,expires_at)
+               VALUES (?,?,?,?,UTC_TIMESTAMP(6) + INTERVAL 30 SECOND)
+               ON DUPLICATE KEY UPDATE greeting=?, expires_at=UTC_TIMESTAMP(6) + INTERVAL 30 SECOND""",
+            room, viewer, session.toString(), update.greeting?.name, update.greeting?.name)
+        return jdbc.query(
+            """SELECT a.id,a.nickname,MAX(p.greeting) AS greeting
+               FROM prayer_room_waiting p JOIN visible_accounts a ON a.id=p.account_id
+               JOIN prayer_rooms r ON r.id=p.room_id
+               WHERE r.id=? AND $activePresence
+                 AND NOT EXISTS (SELECT 1 FROM blocked_pairs b WHERE b.viewer_id=? AND b.other_id=a.id)
+               GROUP BY a.id,a.nickname ORDER BY a.nickname,a.id""",
+            { row, _ -> WaitingMember(row.getString(1), row.getString(2), row.getLong(1)==viewer, row.getString(3)) },
+            room, viewer)
+    }
+
+    fun leaveWaiting(viewer: Long, room: Long, session: UUID) {
+        jdbc.update("DELETE FROM prayer_room_waiting WHERE room_id=? AND account_id=? AND session_id=?",
+            room, viewer, session.toString())
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    fun clearWaiting() {
+        jdbc.update("DELETE FROM prayer_room_waiting WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 1000")
     }
 
     @Transactional

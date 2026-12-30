@@ -56,6 +56,16 @@ internal class PrayerFeedCommunityController(
     fun deleteRoom(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long) =
         community.deleteRoom(accounts.resolve(jwt), id)
 
+    @PutMapping("/rooms/{id}/waiting/{session}")
+    fun waitInRoom(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID,
+                   @RequestBody update: WaitingUpdate) =
+        community.waitInRoom(accounts.resolve(jwt), id, session, update)
+
+    @DeleteMapping("/rooms/{id}/waiting/{session}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun leaveWaiting(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID) =
+        community.leaveWaiting(accounts.resolve(jwt), id, session)
+
     @PutMapping("/rooms/{id}/presence/{session}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun updatePresence(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: Long, @PathVariable session: UUID) =

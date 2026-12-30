@@ -508,6 +508,23 @@ class AuthIntegrationTests {
 		val id = request("POST", "$base/rooms", 201, mapOf(
 			"requestId" to UUID.randomUUID().toString(), "title" to "라이브 기도", "guestIds" to listOf(guestId),
 		), host).json().path("id").stringValue()
+		val scheduled = request("POST", "$base/rooms", 201, mapOf(
+			"requestId" to UUID.randomUUID().toString(), "title" to "대기 명단", "guestIds" to listOf(guestId),
+			"startsAt" to Instant.now().plusSeconds(300).toString(),
+		), host).json().path("id").stringValue()
+		val waiting = "$base/rooms/$scheduled/waiting"
+		val hostWait = "$waiting/${UUID.randomUUID()}"
+		val guestWait = "$waiting/${UUID.randomUUID()}"
+		val hello = mapOf("greeting" to "WAVE")
+		request("PUT", "$waiting/${UUID.randomUUID()}", 404, hello, friend)
+		request("PUT", hostWait, 200, hello, host)
+		val waitingPeople = request("PUT", guestWait, 200, emptyMap<String,String>(), guest).json()
+		assertEquals(2, waitingPeople.size())
+		assertEquals("WAVE", waitingPeople.single { it.path("id").stringValue()==hostId }.path("greeting").stringValue())
+		assertEquals(0, request("GET", "$base/rooms/$scheduled/participants", 200, token = host).json().path("activeCount").intValue())
+		request("DELETE", hostWait, 204, token = host)
+		assertEquals(1, request("PUT", guestWait, 200, hello, guest).json().size())
+		request("DELETE", guestWait, 204, token = guest)
 		val room = "$base/rooms/$id"
 		val recipient = mapOf("accountIds" to listOf(friendId))
 		val preferencePath = "$base/notifications/preferences"
