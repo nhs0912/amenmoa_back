@@ -44,7 +44,13 @@ internal data class PrayerRoom(
 internal enum class Greeting { WAVE, SMILE, HEART }
 internal data class WaitingUpdate(val greeting: Greeting? = null)
 internal data class WaitingMember(val id: String, val userName: String, val mine: Boolean, val greeting: String?)
-internal data class LiveRoomMember(val id: String, val userName: String, val name: String?, val mine: Boolean)
+internal data class LiveRoomMember(
+    val id: String,
+    val userName: String,
+    val name: String?,
+    val mine: Boolean,
+    val avatarVersion: String?,
+)
 internal data class LiveRoomParticipants(
     val activeCount: Int,
     val people: List<LiveRoomMember>,
@@ -336,12 +342,15 @@ internal class PrayerCommunity(
         }
         val people = jdbc.query(
             """
-            SELECT DISTINCT a.id, a.nickname, a.name
+            SELECT DISTINCT a.id, a.nickname, a.name, a.avatar_version
             FROM prayer_room_presence p JOIN visible_accounts a ON a.id = p.account_id
             JOIN prayer_rooms r ON r.id = p.room_id
             WHERE NOT EXISTS (SELECT 1 FROM blocked_pairs bp WHERE bp.viewer_id=$viewer AND bp.other_id=a.id) AND r.id = ? AND $activePresence ORDER BY a.nickname, a.id LIMIT 100
             """.trimIndent(), { row, _ ->
-                LiveRoomMember(row.getString(1), row.getString(2), row.getString(3), row.getLong(1) == viewer)
+                LiveRoomMember(
+                    row.getString(1), row.getString(2), row.getString(3),
+                    row.getLong(1) == viewer, row.getString("avatar_version"),
+                )
             }, room,
         )
         return LiveRoomParticipants(details.activeCount, people, details.liveStartedAt, serverNow)
