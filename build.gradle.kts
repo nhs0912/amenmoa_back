@@ -21,6 +21,7 @@ repositories {
 }
 
 dependencies {
+	implementation("com.google.auth:google-auth-library-oauth2-http:1.37.1")
 	implementation("software.amazon.awssdk:s3:2.31.68")
 	implementation("software.amazon.awssdk:url-connection-client:2.31.68")
 	implementation("io.github.openfeign.querydsl:querydsl-jpa:7.9")

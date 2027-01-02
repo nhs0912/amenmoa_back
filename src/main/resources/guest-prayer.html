@@ -16,22 +16,84 @@
 
 <meta name="twitter:card" content="summary_large_image">
 <style>
-body{background:#f9f7f0;color:#192f29;font:17px/1.7 system-ui;margin:0;padding:6vh 16px}
-main{max-width:480px;margin:auto;background:white;border:1px solid #dce4dc;padding:clamp(20px,5vw,36px);border-radius:22px;overflow-wrap:anywhere}
-header{color:#146253;font-weight:700}h1{font-size:1.4rem;line-height:1.45}p{white-space:pre-wrap}
-section{text-align:center;border-top:1px solid #dde6de;padding-top:18px}
-output{display:block;font:bold 44px/1.6 monospace;color:#12483c}
-button{width:100%;padding:16px;border:0;background:#125345;color:white;border-radius:14px;font:bold 17px system-ui}
-button:disabled{opacity:.6}small{display:block;color:#52675e;margin-top:12px}
+:root{color-scheme:light;--pine:#163f34;--muted:#536a61;--sage:#e5edd9}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100svh;background:radial-gradient(ellipse at top right,#ffeadb,transparent 42%),#faf7f0;color:var(--pine);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;letter-spacing:-.02em;word-break:keep-all;overflow-wrap:anywhere;padding:clamp(12px,4vw,32px) 14px calc(24px + env(safe-area-inset-bottom))}
+main{max-width:470px;margin:auto}
+header{display:flex;align-items:center;gap:9px;padding:6px 4px 20px;font-weight:800;font-size:18px}
+header span{font-size:13px;color:var(--muted);font-weight:500;margin-left:auto}
+article,#join{border:1px solid #163f3414;background:#fff;border-radius:26px;overflow:hidden;box-shadow:0 12px 32px #39352609}
+.copy{padding:clamp(18px,5vw,28px)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(22px,5vw,26px);line-height:1.42;letter-spacing:-.04em}
+p{white-space:pre-wrap;color:#374e46;margin:12px 0 20px}
+p:empty:before{content:"마음을 모아 주셔서 고마워요. 로그인 없이도 기도할 수 있어요.";color:var(--muted)}
+section{text-align:center;border-top:1px solid #e6ece6;padding-top:12px}
+output{display:block;font-size:clamp(36px,11vw,52px);font-weight:600;letter-spacing:-.04em;font-variant-numeric:tabular-nums;margin-bottom:12px}
+button,a,summary{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button,a{min-height:50px;display:flex;align-items:center;justify-content:center;width:100%;padding:12px 16px;border:0;border-radius:16px;background:var(--pine);color:white;font:inherit;font-weight:700;text-decoration:none}
+button:active,a:active{opacity:.84}button:disabled{opacity:.58}
+:focus-visible{outline:3px solid #b06836;outline-offset:3px}
+small{display:block;color:var(--muted);font-size:14px;margin-top:14px}
+#join{margin-top:16px;text-align:center;scroll-margin:16px;background:linear-gradient(#fff9ee,#fff 80%)}
+#join svg{width:100%;height:auto;display:block;margin-bottom:-1px}
+#join .copy{padding-top:16px}
+h2{font-size:clamp(20px,5.3vw,25px);line-height:1.4;letter-spacing:-.045em}
+#duration{display:block;color:#99542e;font-variant-numeric:tabular-nums}
+#join p{font-size:15px;color:var(--muted);margin:10px auto 18px;max-width:26ch}
+summary{padding:14px 0 4px;min-height:44px;font-weight:600;font-size:14px}
+details a{margin-top:12px;background:var(--sage);color:var(--pine)}
+details div{padding:12px;background:#f0f5ed;border-radius:14px;font-size:14px;text-align:left}
+.done output,.done small{display:none}
+.done button{background:#edf3e9;color:var(--pine)}
+@media(max-height:520px){#join svg{height:76px;object-fit:cover}}
 </style>
-<main><header>아멘모아 · 함께 기도해요</header>
-<h1>함께 기도해 주세요</h1><p></p>
+<main><header>
+<svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="12" fill="#163f34"/><path d="M9 26 18 9l9 17M13 20h10" fill="none" stroke="#e5edd9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+아멘모아<span>함께 기도해요</span></header>
+<article><div class="copy"><h1>함께 기도해 주세요</h1><p></p>
 <button id="reveal">기도제목 보기</button><div id="prayer" hidden>
 <section><output role="timer">00:00</output>
 <button>기도 시작</button>
-<small role="status">로그인 없이 참여할 수 있어요. 완료하면 비로그인 인원과 시간에 반영돼요.</small><a id="join" hidden href="/" style="color:#125345;font-weight:700">아멘모아에서 계속하기 →</a></section></div></main>
+<small role="status">로그인 없이 참여할 수 있어요. 완료하면 비로그인 인원과 시간에 반영돼요.</small>
+</section></div></div></article>
+<aside id="join" hidden tabindex="-1" aria-labelledby="thanks">
+<svg viewBox="0 0 360 124" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ffcfbc"/><stop offset="1" stop-color="#fff3cf"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 0h360v124H0z"/>
+<circle cx="180" cy="74" r="44" fill="#fff4c9" opacity=".5"/><circle cx="180" cy="74" r="32" fill="#fffbe5"/>
+<path fill="#94ac88" d="M0 64Q68 44 143 92T360 59V124H0"/>
+<path fill="#527f6e" d="M360 49Q304 64 258 85T100 111H0V124H360"/>
+<path fill="#214d41" d="M0 74Q65 68 145 107T360 92V124H0"/>
+<path fill="#fff9ee" d="M0 108Q122 131 235 114T360 111V124H0"/>
+<path d="M222 28q6-4 11 2 5-7 11-6M247 43q4-3 8 1 4-4 8-4" stroke="#695c47" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+<path fill="white" d="M90 24q1 10 9 10-8 1-9 10-1-9-9-10 8 0 9-10M114 46q1 6 6 6-5 1-6 6-1-5-6-6 5 0 6-6"/>
+</svg>
+<div class="copy"><h2 id="thanks"><span id="duration"></span>함께 기도했어요</h2>
+<p>이 기도제목에 응답이 올라오면 알림을 받아보세요.</p>
+<a href="/index.html" rel="noreferrer">아멘모아에서 계속하기 →</a>
+<details><summary>앱 열기 및 설치 안내</summary><div>위 버튼으로 아멘모아를 열어 주세요. iPhone은 Safari의 공유 메뉴에서, Android는 Chrome의 ⋮ 메뉴에서 ‘홈 화면에 추가’를 선택하세요.<a id="native" hidden rel="noreferrer">설치한 앱에서 기도제목 열기</a></div></details>
+</div></aside></main>
 <script>
 const button=document.querySelector('section button'), clock=document.querySelector('output'), hint=document.querySelector('small')
+const join=document.getElementById('join')
+const native=document.getElementById('native')
+const share=location.pathname.match(/^\/(?:api\/v1\/)?pray\/([A-F0-9]{32})$/)
+if(share){
+  native.href='https://www.amenmoa.com/pray/'+share[1]
+  native.hidden=false
+}
+let visit=0
+function showThanks(total){
+  const minutes=Math.floor(total/60), rest=total%60
+  const parts=[minutes && minutes+'분', rest && rest+'초'].filter(Boolean)
+  document.getElementById('duration').textContent=parts.join(' ')+' 동안'
+  button.closest('section').classList.add('done')
+  join.hidden=false
+  join.focus({preventScroll:true})
+  join.scrollIntoView({block:'nearest'})
+}
 let guest, session, started, interval, seconds
 try {
   guest=localStorage.getItem('amenmoa.guest') || crypto.randomUUID()
@@ -47,9 +109,11 @@ async function post(action,data){
 }
 const reveal=document.querySelector('#reveal')
 reveal.onclick=async()=>{
+  const view=visit
   reveal.disabled=true
   try{
     const data=await post('content',{})
+    if(view!==visit) return
     document.querySelector('h1').textContent=data.title
     document.querySelector('p').textContent=data.body
     document.querySelector('#prayer').hidden=false
@@ -60,6 +124,10 @@ reveal.onclick=async()=>{
   }
 }
 window.addEventListener('pagehide',()=>{
+  visit++
+  join.hidden=true
+  document.getElementById('duration').textContent=''
+  button.closest('section').classList.remove('done')
   document.querySelector('h1').textContent='함께 기도해 주세요'
   document.querySelector('p').textContent=''
   document.querySelector('#prayer').hidden=true
@@ -72,10 +140,13 @@ function tick(){
   return n
 }
 button.onclick=async()=>{
+  const view=visit
   button.disabled=true
   try{
     if(!session){
       session=(await post('start',{guest})).session
+      join.hidden=true
+      button.closest('section').classList.remove('done')
       started=Date.now()
       tick()
       interval=setInterval(()=>{if(tick()===14400) button.click()},250)
@@ -92,8 +163,8 @@ button.onclick=async()=>{
         localStorage.setItem(key,id)
         if (/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) visitor=id
       } catch { /* Storage is optional. */ }
-      await post('finish',{guest,session,seconds,visitor})
-      document.getElementById('join').hidden=false
+      const result=await post('finish',{guest,session,seconds,visitor})
+      if(view===visit) showThanks(result.seconds)
       session=seconds=null
       button.textContent='다시 기도하기'
       hint.textContent='기도 시간이 기록됐어요. 함께해 주셔서 감사합니다.'

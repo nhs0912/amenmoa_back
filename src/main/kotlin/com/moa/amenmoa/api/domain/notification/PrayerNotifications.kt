@@ -12,7 +12,7 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 
-internal enum class NotificationKind { GROUP_REQUEST, GROUP_APPROVED, GROUP_REJECTED, GROUP_REMOVED, GROUP_INVITE, COMMENT, TAG_COMMENT, TAG_REACTION, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER }
+internal enum class NotificationKind { GROUP_REQUEST, GROUP_APPROVED, GROUP_REJECTED, GROUP_REMOVED, GROUP_INVITE, COMMENT, TAG_COMMENT, TAG_REACTION, REPLY, ROOM_START, ROOM_INVITE, MENTION, MENTION_DIGEST, FOLLOW, TOPIC_TIMER_START, TOPIC_TIMER_FINISH, TOPIC_HEART, PRAYER_GOAL, PRAYER_ANSWER, ANSWER_REMINDER }
 
 internal enum class PushPreviewMode { FULL, TITLE, HIDDEN }
 
@@ -196,14 +196,7 @@ internal class PrayerNotifications(
               AND recorded.seconds > 0 AND (${PrayerTopics.accessFor("recorded.account_id")})
             """.trimIndent(), answer, topic,
         )
-        jdbc.update(
-            """
-            INSERT INTO prayer_notification_deliveries (notification_id, endpoint_hash, retry_after, expires_at)
-            SELECT n.id, s.endpoint_hash, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL 1 HOUR
-            FROM prayer_notifications n JOIN web_push_subscriptions s ON s.account_id = n.account_id
-            WHERE n.kind = 'PRAYER_ANSWER' AND n.target_id = ? AND n.topic_id = ?
-            """.trimIndent(), answer, topic,
-        )
+        enqueue("n.kind = 'PRAYER_ANSWER' AND n.target_id = ? AND n.topic_id = ?", answer, topic)
     }
 
     // Only explicit @tags subscribe to activity. A mention in prose is not a subscription.
@@ -459,16 +452,26 @@ internal class PrayerNotifications(
         }
     }
 
-    private fun queueDelivery(account: Long, kind: NotificationKind, target: Long) {
-        jdbc.update(
-            """
-            INSERT INTO prayer_notification_deliveries (notification_id, endpoint_hash, retry_after, expires_at)
-            SELECT n.id, s.endpoint_hash, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL 1 HOUR
-            FROM prayer_notifications n JOIN web_push_subscriptions s ON s.account_id = n.account_id
-            LEFT JOIN prayer_notification_preferences p ON p.account_id = n.account_id
-            WHERE n.account_id = ? AND n.kind = ? AND n.target_id = ? AND ($pushEnabled)
-            """.trimIndent(), account, kind.name, target,
-        )
+    internal fun queueDelivery(account: Long, kind: NotificationKind, target: Long) =
+        enqueue("n.account_id = ? AND n.kind = ? AND n.target_id = ?", account, kind.name, target)
+
+    // Both channels are enqueued inside the notification transaction, never during network I/O.
+    private fun enqueue(filter: String, vararg args: Any) {
+        for ((table, subscriptions, key) in listOf(
+            Triple("prayer_notification_deliveries", "web_push_subscriptions", "endpoint_hash"),
+            Triple("mobile_push_deliveries", "mobile_push_tokens", "token_id"),
+        )) {
+            val sourceKey = if (key == "token_id") "id" else key
+            jdbc.update(
+                """
+                INSERT INTO $table (notification_id, $key, retry_after, expires_at)
+                SELECT n.id, s.$sourceKey, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6) + INTERVAL 1 HOUR
+                FROM prayer_notifications n JOIN $subscriptions s ON s.account_id = n.account_id
+                LEFT JOIN prayer_notification_preferences p ON p.account_id = n.account_id
+                WHERE $filter AND ($pushEnabled)
+                """.trimIndent(), *args,
+            )
+        }
     }
 
     companion object {
@@ -499,6 +502,7 @@ internal class PrayerNotifications(
                 WHEN 'TOPIC_TIMER_FINISH' THEN COALESCE(p.timer_start_alerts, TRUE)
                 WHEN 'PRAYER_GOAL' THEN TRUE
                 WHEN 'PRAYER_ANSWER' THEN TRUE
+                WHEN 'ANSWER_REMINDER' THEN TRUE
                 WHEN 'TOPIC_HEART' THEN COALESCE(p.heart_alerts, TRUE)
                 ELSE COALESCE(p.comments, TRUE)
             END
