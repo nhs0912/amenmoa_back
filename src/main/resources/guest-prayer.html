@@ -72,7 +72,7 @@ details div{padding:12px;background:#f0f5ed;border-radius:14px;font-size:14px;te
 </svg>
 <div class="copy"><h2 id="thanks"><span id="duration"></span>함께 기도했어요</h2>
 <p>이 기도제목에 응답이 올라오면 알림을 받아보세요.</p>
-<a href="/index.html" rel="noreferrer">아멘모아에서 계속하기 →</a>
+<a href="https://app.amenmoa.com/" rel="noreferrer">아멘모아에서 계속하기 →</a>
 <details><summary>앱 열기 및 설치 안내</summary><div>위 버튼으로 아멘모아를 열어 주세요. iPhone은 Safari의 공유 메뉴에서, Android는 Chrome의 ⋮ 메뉴에서 ‘홈 화면에 추가’를 선택하세요.<a id="native" hidden rel="noreferrer">설치한 앱에서 기도제목 열기</a></div></details>
 </div></aside></main>
 <script>
@@ -164,7 +164,11 @@ button.onclick=async()=>{
         if (/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) visitor=id
       } catch { /* Storage is optional. */ }
       const result=await post('finish',{guest,session,seconds,visitor})
-      if(view===visit) showThanks(result.seconds)
+      if(view===visit){
+        // Only the anonymous visitor UUID crosses origins, never the prayer token.
+        join.querySelector('a').hash=visitor ? 'guest-visit='+visitor : ''
+        showThanks(result.seconds)
+      }
       session=seconds=null
       button.textContent='다시 기도하기'
       hint.textContent='기도 시간이 기록됐어요. 함께해 주셔서 감사합니다.'

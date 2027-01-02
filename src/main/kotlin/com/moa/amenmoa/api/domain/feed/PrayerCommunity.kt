@@ -67,6 +67,7 @@ internal class PrayerCommunity(
     private val jdbc: JdbcTemplate,
     private val requests: GroupRequests,
     private val notifications: PrayerNotifications,
+    private val events: org.springframework.context.ApplicationEventPublisher,
 ) {
     fun publicGroups(viewer: Long): List<FeedGroup> = jdbc.query(
         """
@@ -239,11 +240,14 @@ internal class PrayerCommunity(
             )
             """.trimIndent(), room,
         )
+        events.publishEvent(RoomChanged(room))
         return roomById(viewer, room)
     }
 
+    @Transactional
     fun deleteRoom(viewer: Long, room: Long) {
         if (jdbc.update("DELETE FROM prayer_rooms WHERE id = ? AND owner_id = ?", room, viewer) == 0) unavailableRoom()
+        events.publishEvent(RoomChanged(room))
     }
 
     fun roomDetails(viewer: Long, id: Long): PrayerRoom =
@@ -295,6 +299,7 @@ internal class PrayerCommunity(
                VALUES (?,?,?,?,UTC_TIMESTAMP(6) + INTERVAL 30 SECOND)
                ON DUPLICATE KEY UPDATE greeting=?, expires_at=UTC_TIMESTAMP(6) + INTERVAL 30 SECOND""",
             room, viewer, session.toString(), update.greeting?.name, update.greeting?.name)
+        events.publishEvent(RoomChanged(room))
         return jdbc.query(
             """SELECT a.id,a.nickname,MAX(p.greeting) AS greeting
                FROM prayer_room_waiting p JOIN visible_accounts a ON a.id=p.account_id
@@ -306,9 +311,11 @@ internal class PrayerCommunity(
             room, viewer)
     }
 
+    @Transactional
     fun leaveWaiting(viewer: Long, room: Long, session: UUID) {
         jdbc.update("DELETE FROM prayer_room_waiting WHERE room_id=? AND account_id=? AND session_id=?",
             room, viewer, session.toString())
+        events.publishEvent(RoomChanged(room))
     }
 
     @Scheduled(fixedDelay = 60000)
@@ -323,13 +330,14 @@ internal class PrayerCommunity(
             { row, _ -> row.getLong(1) }, room, viewer, viewer, viewer, viewer,
         ).isNotEmpty()
         if (!available) throw FeedFailure(HttpStatus.NOT_FOUND, "참여할 수 있는 기도방이 아니에요.")
-        jdbc.update(
+        val inserted = jdbc.update(
             """
             INSERT INTO prayer_room_presence (room_id, account_id, session_id, started_at, expires_at)
             VALUES (?, ?, ?, UTC_TIMESTAMP(6), DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND))
             ON DUPLICATE KEY UPDATE expires_at = DATE_ADD(UTC_TIMESTAMP(6), INTERVAL 120 SECOND)
             """.trimIndent(), room, viewer, session.toString(),
         )
+        if (inserted == 1) events.publishEvent(RoomChanged(room))
     }
 
     @Transactional(readOnly = true)
@@ -396,6 +404,7 @@ internal class PrayerCommunity(
             { row, _ -> row.getLong(1) }, room).firstOrNull() ?: return
         val left = jdbc.update("DELETE FROM prayer_room_presence WHERE room_id = ? AND account_id = ? AND session_id = ?", room, viewer, session.toString())
         if (left == 0) return
+        events.publishEvent(RoomChanged(room))
         // A guest leaving an unused room must not close it for its creator.
         if (owner == viewer) {
             jdbc.update("UPDATE prayer_rooms SET host_left=TRUE WHERE id=?", room)
@@ -435,11 +444,11 @@ internal class PrayerCommunity(
             ((r.starts_at IS NULL OR r.starts_at <= UTC_TIMESTAMP(6))
                 AND (r.ends_at IS NULL OR r.ends_at > UTC_TIMESTAMP(6)))
         """
-        private val activePresence = """
+        internal val activePresence = """
             p.expires_at > UTC_TIMESTAMP(6) AND a.withdrawal_requested_at IS NULL
               AND ${roomAccessFor("p.account_id")}
         """
-        private val liveStartedAtSelect = """
+        internal val liveStartedAtSelect = """
             IF(r.goal_minutes IS NULL AND $roomOpen,
                 COALESCE(
                     (SELECT MIN(p.started_at)
