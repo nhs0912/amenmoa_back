@@ -10,6 +10,7 @@ import com.moa.amenmoa.api.domain.feed.PrayerFeedCommunityController
 import com.moa.amenmoa.api.domain.feed.PrayerFeedMemberController
 import com.moa.amenmoa.api.domain.feed.defaultErrorCode
 import com.moa.amenmoa.api.domain.group.GroupController
+import com.moa.amenmoa.api.domain.notification.MobilePushController
 import com.moa.amenmoa.api.domain.notification.PrayerFeedNotificationController
 import com.moa.amenmoa.api.domain.prayer.PrayerFeedController
 import com.moa.amenmoa.api.domain.profile.controller.AccountProfileController
@@ -34,6 +35,7 @@ import org.springframework.web.server.ResponseStatusException
         com.moa.amenmoa.api.domain.feed.TopicPhotos::class,
         PrayerFeedCommunityController::class,
         PrayerFeedNotificationController::class,
+        MobilePushController::class,
         PrayerRecordsController::class,
         AccountProfileController::class,
         SupabaseAccountController::class,

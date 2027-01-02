@@ -37,12 +37,13 @@ button:active,a:active{opacity:.84}button:disabled{opacity:.58}
 :focus-visible{outline:3px solid #b06836;outline-offset:3px}
 small{display:block;color:var(--muted);font-size:14px;margin-top:14px}
 #join{margin-top:16px;text-align:center;scroll-margin:16px;background:linear-gradient(#fff9ee,#fff 80%)}
-#join svg{width:100%;height:auto;display:block}
+#join svg{width:100%;height:auto;display:block;margin-bottom:-1px}
 #join .copy{padding-top:16px}
 h2{font-size:clamp(20px,5.3vw,25px);line-height:1.4;letter-spacing:-.045em}
 #duration{display:block;color:#99542e;font-variant-numeric:tabular-nums}
 #join p{font-size:15px;color:var(--muted);margin:10px auto 18px;max-width:26ch}
 summary{padding:14px 0 4px;min-height:44px;font-weight:600;font-size:14px}
+details a{margin-top:12px;background:var(--sage);color:var(--pine)}
 details div{padding:12px;background:#f0f5ed;border-radius:14px;font-size:14px;text-align:left}
 .done output,.done small{display:none}
 .done button{background:#edf3e9;color:var(--pine)}
@@ -72,11 +73,17 @@ details div{padding:12px;background:#f0f5ed;border-radius:14px;font-size:14px;te
 <div class="copy"><h2 id="thanks"><span id="duration"></span>함께 기도했어요</h2>
 <p>이 기도제목에 응답이 올라오면 알림을 받아보세요.</p>
 <a href="/index.html" rel="noreferrer">아멘모아에서 계속하기 →</a>
-<details><summary>홈 화면에 앱 설치하기</summary><div>위 버튼으로 아멘모아를 열어 주세요. iPhone은 Safari의 공유 메뉴에서, Android는 Chrome의 ⋮ 메뉴에서 ‘홈 화면에 추가’를 선택하세요.</div></details>
+<details><summary>앱 열기 및 설치 안내</summary><div>위 버튼으로 아멘모아를 열어 주세요. iPhone은 Safari의 공유 메뉴에서, Android는 Chrome의 ⋮ 메뉴에서 ‘홈 화면에 추가’를 선택하세요.<a id="native" hidden rel="noreferrer">설치한 앱에서 기도제목 열기</a></div></details>
 </div></aside></main>
 <script>
 const button=document.querySelector('section button'), clock=document.querySelector('output'), hint=document.querySelector('small')
 const join=document.getElementById('join')
+const native=document.getElementById('native')
+const share=location.pathname.match(/^\/(?:api\/v1\/)?pray\/([A-F0-9]{32})$/)
+if(share){
+  native.href='https://www.amenmoa.com/pray/'+share[1]
+  native.hidden=false
+}
 let visit=0
 function showThanks(total){
   const minutes=Math.floor(total/60), rest=total%60
