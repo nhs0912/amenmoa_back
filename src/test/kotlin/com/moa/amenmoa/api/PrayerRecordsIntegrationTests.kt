@@ -1,6 +1,8 @@
 package com.moa.amenmoa.api
 
 import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
+import com.moa.amenmoa.api.domain.feed.RoomStreams
+import org.springframework.data.redis.core.StringRedisTemplate
 import com.moa.amenmoa.api.domain.notification.PrayerAnswerReminders
 import com.moa.amenmoa.api.domain.records.PRAYER_RECORDS_PATH
 import com.moa.amenmoa.api.domain.records.PrayerRecord
@@ -35,7 +37,7 @@ import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.json.JsonMapper
 
 @Testcontainers(disabledWithoutDocker = true)
-@ActiveProfiles("local")
+@ActiveProfiles("local", "room-stream-test")
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
@@ -405,6 +407,55 @@ class PrayerRecordsIntegrationTests {
         assertTrue(response.body().contains("ANSWER_REMINDER"))
     }
 
+    @Autowired
+    private lateinit var streams: RoomStreams
+
+    @Autowired
+    private lateinit var redisClient: StringRedisTemplate
+
+    @Test
+    fun `room stream rechecks snapshots after membership and remote Redis changes and disconnects on end`() {
+        val token = accountToken()
+        val peer = accountToken()
+        val body = mapOf("requestId" to UUID.randomUUID().toString(), "title" to "함께 기도")
+        val id = json.readTree(request("POST", 201, token, "/rooms", body, PRAYER_FEED_PATH).body()).path("id").asLong()
+        val path = "/rooms/$id"
+        val presence = "$path/presence/${UUID.randomUUID()}"
+        request("GET", 401, suffix = "$path/stream", path = PRAYER_FEED_PATH)
+        val req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port$PRAYER_FEED_PATH$path/stream"))
+            .header("Authorization", "Bearer $token").header("Accept", "text/event-stream")
+            .timeout(java.time.Duration.ofSeconds(10)).build()
+        val response = client.send(req, HttpResponse.BodyHandlers.ofLines())
+        assertEquals(200, response.statusCode())
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream"))
+        response.body().use { lines ->
+            val it = lines.iterator()
+            fun next() = java.util.concurrent.CompletableFuture.supplyAsync {
+                json.readTree(it.asSequence().first { line -> line.startsWith("data:") }.removePrefix("data:"))
+            }.get(8, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(0, next().path("activeCount").asInt())
+            request("PUT", 204, token, presence, path = PRAYER_FEED_PATH)
+            assertEquals(1, next().path("activeCount").asInt())
+            request("PUT", 204, peer, presence, path = PRAYER_FEED_PATH)
+            assertEquals(2, next().path("activeCount").asInt())
+            request("DELETE", 204, peer, presence, path = PRAYER_FEED_PATH)
+            assertEquals(1, next().path("activeCount").asInt())
+            // Simulate another replica: no local Spring event for this mutation.
+            jdbc.update("UPDATE prayer_rooms SET host_left=TRUE WHERE id=?", id)
+            redisClient.convertAndSend("amenmoa:live-room:v1", id.toString())
+            assertTrue(next().path("hostLeft").asBoolean())
+            request("DELETE", 204, token, presence, path = PRAYER_FEED_PATH)
+            val end = next()
+            assertTrue(end.path("ended").asBoolean())
+            assertFalse(end.path("open").asBoolean())
+            assertEquals(0, end.path("activeCount").asInt())
+            assertFalse(java.util.concurrent.CompletableFuture.supplyAsync {
+                it.asSequence().any { line -> line.startsWith("data:") }
+            }.get(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        assertEquals(0, streams.connections(id))
+    }
+
     private fun accountToken(): String = testAccount().second
 
     private fun testAccount(): Pair<Long, String> {
@@ -446,7 +497,15 @@ class PrayerRecordsIntegrationTests {
         return response
     }
 
+    class RoomRedis : org.testcontainers.containers.GenericContainer<RoomRedis>(DockerImageName.parse("redis:7.4-alpine"))
+
     companion object {
+        @JvmField
+        @Container
+        @ServiceConnection(name = "redis")
+        val redis = RoomRedis().withExposedPorts(6379)
+
+
         @JvmField
         @Container
         @ServiceConnection
