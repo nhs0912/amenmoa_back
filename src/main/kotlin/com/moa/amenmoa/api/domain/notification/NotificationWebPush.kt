@@ -20,7 +20,6 @@ import java.util.HexFormat
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import tools.jackson.databind.json.JsonMapper
 
@@ -29,7 +28,7 @@ internal data class PushKeyResponse(val publicKey: String)
 internal data class PushSubscriptionStatus(val registered: Boolean, val previewReady: Boolean)
 
 @Service
-internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val json: JsonMapper) {
+internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val json: JsonMapper) : PushNotificationSender {
     private val logger = LoggerFactory.getLogger(javaClass)
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private val client = HttpClient.newBuilder()
@@ -93,8 +92,7 @@ internal class NotificationWebPush(private val jdbc: JdbcTemplate, private val j
         jdbc.update("DELETE FROM web_push_subscriptions WHERE endpoint_hash = ? AND account_id = ?", digest(endpoint), account)
     }
 
-    @Scheduled(fixedDelay = 15_000)
-    fun sendNotifications() {
+    override fun sendNotifications() {
         jdbc.update("DELETE FROM prayer_notification_deliveries WHERE expires_at <= UTC_TIMESTAMP(6) LIMIT 500")
         val rows = jdbc.query(
             """

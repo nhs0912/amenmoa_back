@@ -108,12 +108,14 @@ internal class DeviceSessions(private val db: JdbcTemplate) : WebMvcConfigurer, 
         } else {
             db.update("UPDATE device_sessions SET revoked=? WHERE subject_id=? AND id=? AND revoked IS NULL", now, subject, id)
         }
-        if (id == null) {
-            db.update("DELETE s FROM web_push_subscriptions s JOIN accounts a ON a.id=s.account_id WHERE a.supabase_user_id=?", subject)
-        } else {
-            db.update("""DELETE s FROM web_push_subscriptions s JOIN accounts a ON a.id=s.account_id
-                JOIN device_sessions d ON d.subject_id=a.supabase_user_id AND d.session_id=s.session_id
-                WHERE d.subject_id=? AND d.id=?""", subject, id)
+        for (subscriptions in listOf("web_push_subscriptions", "mobile_push_tokens")) {
+            if (id == null) {
+                db.update("DELETE s FROM $subscriptions s JOIN accounts a ON a.id=s.account_id WHERE a.supabase_user_id=?", subject)
+            } else {
+                db.update("""DELETE s FROM $subscriptions s JOIN accounts a ON a.id=s.account_id
+                    JOIN device_sessions d ON d.subject_id=a.supabase_user_id AND d.session_id=s.session_id
+                    WHERE d.subject_id=? AND d.id=?""", subject, id)
+            }
         }
         watches.forEach { (result, key) ->
             if (key.first == subject && (id == null || !active(subject, key.second))) result.setResult(false)

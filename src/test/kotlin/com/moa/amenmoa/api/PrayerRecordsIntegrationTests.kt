@@ -1,6 +1,7 @@
 package com.moa.amenmoa.api
 
 import com.moa.amenmoa.api.domain.feed.PRAYER_FEED_PATH
+import com.moa.amenmoa.api.domain.notification.PrayerAnswerReminders
 import com.moa.amenmoa.api.domain.records.PRAYER_RECORDS_PATH
 import com.moa.amenmoa.api.domain.records.PrayerRecord
 import com.moa.amenmoa.api.global.security.AuthProperties
@@ -339,6 +340,69 @@ class PrayerRecordsIntegrationTests {
         login(1)
         login(7)
         assertEquals(before.getValue("returned")+1, summary()["returned"])
+    }
+
+    @Autowired
+    private lateinit var reminders: PrayerAnswerReminders
+
+    @Test
+    fun `mobile registration rotates, changes owners and rejects another users deletion`() {
+        val (owner, jwt) = testAccount()
+        val (other, otherJwt) = testAccount()
+        val device = UUID.randomUUID().toString()
+        val input = mapOf("platform" to "IOS", "deviceId" to device, "token" to "token:$device")
+        fun send(method: String, user: String?, body: Map<String, String>, status: Int = 204) =
+            request(method, status, user, "/notifications/device-token", body, PRAYER_FEED_PATH)
+        fun ids() = jdbc.query("SELECT account_id FROM mobile_push_tokens WHERE device_id=?", { r, _ -> r.getLong(1) }, device)
+        send("PUT", null, input, 401)
+        send("PUT", jwt, input + ("platform" to "WEB"), 400)
+        send("PUT", jwt, input)
+        send("PUT", jwt, input)
+        val rotated = input + ("token" to "rotated:$device")
+        send("PUT", jwt, rotated)
+        send("DELETE", jwt, input)
+        assertEquals(listOf(owner), ids())
+        send("PUT", otherJwt, rotated)
+        send("DELETE", jwt, rotated)
+        assertEquals(listOf(other), ids())
+        send("DELETE", otherJwt, rotated)
+        assertTrue(ids().isEmpty())
+    }
+
+    @Test
+    fun `reflection is opt in and weekly per author with independent mobile delivery`() {
+        val (owner, jwt) = testAccount()
+        val device = UUID.randomUUID().toString()
+        request("PUT", 204, jwt, "/notifications/device-token",
+            mapOf("platform" to "ANDROID", "token" to device, "deviceId" to device), PRAYER_FEED_PATH)
+        fun topic(days: Int): Long {
+            val key = UUID.randomUUID().toString()
+            jdbc.update("""INSERT INTO prayer_feed_topics(author_id,request_id,title,body,visibility,created_at)
+                VALUES (?, ?, '평안', '기도', 'PRIVATE', UTC_TIMESTAMP(6)-INTERVAL ? DAY)""", owner, key, days)
+            return jdbc.queryForObject("SELECT id FROM prayer_feed_topics WHERE author_id=? AND request_id=?",
+                Long::class.java, owner, key)!!
+        }
+        fun remindersSent() = jdbc.query(
+            "SELECT topic_id FROM prayer_notifications WHERE account_id=? AND kind='ANSWER_REMINDER' ORDER BY id",
+            { r, _ -> r.getLong(1) }, owner)
+        topic(13)
+        val answered = topic(18)
+        jdbc.update("INSERT INTO prayer_topic_answers(topic_id,request_id,body,created_at) VALUES (?,?,'감사',UTC_TIMESTAMP(6))",
+            answered, UUID.randomUUID().toString())
+        val first = topic(14)
+        val next = topic(15)
+        reminders.scheduled()
+        assertTrue(remindersSent().isEmpty())
+        reminders.runBatch()
+        reminders.runBatch()
+        assertEquals(listOf(first), remindersSent())
+        assertEquals(1, jdbc.queryForObject("""SELECT COUNT(*) FROM mobile_push_deliveries d
+            JOIN mobile_push_tokens t ON t.id=d.token_id WHERE t.account_id=?""", Int::class.java, owner))
+        jdbc.update("UPDATE prayer_reminder_schedule SET last_sent_at=UTC_TIMESTAMP(6)-INTERVAL 7 DAY WHERE account_id=?", owner)
+        reminders.runBatch()
+        assertEquals(listOf(first, next), remindersSent())
+        val response = request("GET", 200, jwt, "/notifications", path = PRAYER_FEED_PATH)
+        assertTrue(response.body().contains("ANSWER_REMINDER"))
     }
 
     private fun accountToken(): String = testAccount().second
